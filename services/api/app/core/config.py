@@ -58,6 +58,12 @@ class Settings(BaseSettings):
     mfa_issuer: str = "Smart Market AI"
     mfa_challenge_ttl_seconds: int = 300
 
+    # --- Marketplace rules ------------------------------------------------
+    default_currency: str = "EGP"
+    commission_rate_bps: int = 500  # 5.00% platform commission
+    flat_shipping_cents: int = 3000  # 30.00 EGP per store shipment
+    payment_provider: str = "local_simulator"
+
     # --- Uploads ----------------------------------------------------------
     media_root: Path = Path("/var/lib/smart-market/media")
     upload_max_bytes: int = 5 * 1024 * 1024

@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,9 +19,11 @@ from app.core.audit import record_audit
 from app.core.db import get_db
 from app.core.errors import ApiError
 from app.modules.audit.models import AuditEvent
+from app.modules.catalog.models import Category
 from app.modules.identity.deps import AuthContext, require_capability
 from app.modules.identity.models import User
 from app.modules.identity.rbac import Capability, Role
+from app.modules.orders.models import LedgerEntry, Order
 from app.modules.stores.models import Store
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -113,6 +115,118 @@ async def list_stores(
     limit: int = Query(default=50, ge=1, le=200),
 ) -> list[Store]:
     result = await session.execute(select(Store).order_by(Store.created_at.desc()).limit(limit))
+    return list(result.scalars().all())
+
+
+class CategoryCreate(BaseModel):
+    slug: str = Field(min_length=2, max_length=120, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    name_ar: str = Field(min_length=1, max_length=120)
+    name_en: str = Field(min_length=1, max_length=120)
+    parent_id: uuid.UUID | None = None
+    sort_order: int = Field(default=0, ge=0, le=10_000)
+
+
+class CategoryAdminOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    slug: str
+    name_ar: str
+    name_en: str
+    parent_id: uuid.UUID | None
+    is_active: bool
+    sort_order: int
+
+
+class OrderAdminOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    customer_id: uuid.UUID
+    currency: str
+    subtotal_cents: int
+    shipping_cents: int
+    total_cents: int
+    status: str
+    placed_at: datetime
+
+
+class CommissionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    store_id: uuid.UUID | None
+    order_id: uuid.UUID | None
+    suborder_id: uuid.UUID | None
+    entry_type: str
+    amount_cents: int
+    currency: str
+    description: str
+    created_at: datetime
+
+
+@router.post("/categories", status_code=201, response_model=CategoryAdminOut)
+async def create_category(
+    payload: CategoryCreate,
+    auth: Annotated[AuthContext, Depends(require_capability(Capability.ADMIN_CATEGORY_MANAGE))],
+    session: DB,
+) -> Category:
+    exists = await session.execute(select(Category.id).where(Category.slug == payload.slug))
+    if exists.scalar_one_or_none() is not None:
+        raise ApiError(409, "slug_taken", "A category with this address already exists")
+    if payload.parent_id is not None and await session.get(Category, payload.parent_id) is None:
+        raise ApiError(422, "unknown_parent", "Parent category does not exist")
+    category = Category(
+        slug=payload.slug,
+        name_ar=payload.name_ar,
+        name_en=payload.name_en,
+        parent_id=payload.parent_id,
+        sort_order=payload.sort_order,
+    )
+    session.add(category)
+    await session.flush()
+    await record_audit(
+        session,
+        action="category.created",
+        actor_id=auth.user.id,
+        actor_role=auth.user.role,
+        resource_type="category",
+        resource_id=category.id,
+    )
+    return category
+
+
+@router.get("/categories", response_model=list[CategoryAdminOut])
+async def list_all_categories(
+    auth: Annotated[AuthContext, Depends(require_capability(Capability.ADMIN_CATEGORY_MANAGE))],
+    session: DB,
+) -> list[Category]:
+    result = await session.execute(select(Category).order_by(Category.sort_order, Category.slug))
+    return list(result.scalars().all())
+
+
+@router.get("/orders", response_model=list[OrderAdminOut])
+async def list_all_orders(
+    auth: Annotated[AuthContext, Depends(require_capability(Capability.ADMIN_ORDER_READ))],
+    session: DB,
+    limit: int = Query(default=50, ge=1, le=200),
+) -> list[Order]:
+    result = await session.execute(select(Order).order_by(Order.created_at.desc()).limit(limit))
+    return list(result.scalars().all())
+
+
+@router.get("/commissions", response_model=list[CommissionOut])
+async def list_commissions(
+    auth: Annotated[AuthContext, Depends(require_capability(Capability.ADMIN_COMMISSION_READ))],
+    session: DB,
+    limit: int = Query(default=100, ge=1, le=500),
+) -> list[LedgerEntry]:
+    result = await session.execute(
+        select(LedgerEntry)
+        .where(LedgerEntry.entry_type.in_(["commission", "commission_reversal"]))
+        .order_by(LedgerEntry.created_at.desc())
+        .limit(limit)
+    )
     return list(result.scalars().all())
 
 

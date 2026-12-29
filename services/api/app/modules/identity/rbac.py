@@ -24,18 +24,23 @@ class Capability(StrEnum):
     CART_MANAGE = "cart.manage"
     ORDER_PLACE = "order.place"
     ORDER_READ_OWN = "order.read_own"
+    ORDER_RETURN_REQUEST = "order.return.request"
 
     SELLER_STORE_READ = "seller.store.read"
     SELLER_STORE_WRITE = "seller.store.write"
     SELLER_PRODUCT_MANAGE = "seller.product.manage"
     SELLER_ORDER_READ = "seller.order.read"
     SELLER_ANALYTICS_READ = "seller.analytics.read"
+    SELLER_RETURN_MANAGE = "seller.return.manage"
 
     ADMIN_USER_READ = "admin.user.read"
     ADMIN_USER_MANAGE = "admin.user.manage"
     ADMIN_ROLE_ASSIGN = "admin.role.assign"
     ADMIN_STORE_READ = "admin.store.read"
     ADMIN_AUDIT_READ = "admin.audit.read"
+    ADMIN_ORDER_READ = "admin.order.read"
+    ADMIN_COMMISSION_READ = "admin.commission.read"
+    ADMIN_CATEGORY_MANAGE = "admin.category.manage"
 
     SUPPORT_TICKET_READ = "support.ticket.read"
 
@@ -51,6 +56,9 @@ ROLE_CAPABILITIES: dict[Role, frozenset[Capability]] = {
             Capability.ADMIN_USER_MANAGE,
             Capability.ADMIN_STORE_READ,
             Capability.ADMIN_AUDIT_READ,
+            Capability.ADMIN_ORDER_READ,
+            Capability.ADMIN_COMMISSION_READ,
+            Capability.ADMIN_CATEGORY_MANAGE,
         }
     ),
     Role.SELLER: frozenset(
@@ -62,6 +70,7 @@ ROLE_CAPABILITIES: dict[Role, frozenset[Capability]] = {
             Capability.SELLER_PRODUCT_MANAGE,
             Capability.SELLER_ORDER_READ,
             Capability.SELLER_ANALYTICS_READ,
+            Capability.SELLER_RETURN_MANAGE,
         }
     ),
     Role.CUSTOMER: frozenset(
@@ -70,6 +79,7 @@ ROLE_CAPABILITIES: dict[Role, frozenset[Capability]] = {
             Capability.CART_MANAGE,
             Capability.ORDER_PLACE,
             Capability.ORDER_READ_OWN,
+            Capability.ORDER_RETURN_REQUEST,
         }
     ),
     Role.SUPPORT: frozenset(

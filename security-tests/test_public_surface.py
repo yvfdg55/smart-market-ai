@@ -19,6 +19,10 @@ PUBLIC_ALLOWLIST = {
     "/api/v1/auth/register",
     "/api/v1/auth/login",
     "/api/v1/auth/login/mfa",
+    # Public storefront: browsing published products needs no account.
+    "/api/v1/catalog/categories",
+    "/api/v1/catalog/products",
+    "/api/v1/catalog/products/{product_id}",
 }
 
 _ANY_UUID = "00000000-0000-0000-0000-000000000000"
@@ -43,6 +47,10 @@ def test_public_allowlist_is_anonymous_reachable(client) -> None:
     assert client.get("/health").status_code == 200
     assert client.get("/metrics").status_code == 200
     assert client.get("/api/v1/health/ready").status_code in (200, 503)
+    assert client.get("/api/v1/catalog/categories").status_code == 200
+    assert client.get("/api/v1/catalog/products").status_code == 200
+    # A draft or unknown product must not leak through the public path.
+    assert client.get("/api/v1/catalog/products/00000000-0000-0000-0000-000000000000").status_code == 404
 
 
 def test_every_other_route_rejects_anonymous_callers(app, client) -> None:

@@ -18,6 +18,7 @@ pytest security-tests
 | `test_tenant_isolation.py` | عزل المتاجر عبر الـ API |
 | `test_rls_postgres.py` | RLS على PostgreSQL حقيقي (يُشغَّل عند ضبط `SMA_TEST_POSTGRES_URL` و`SMA_TEST_POSTGRES_MIGRATOR_URL`) |
 | `test_uploads.py` | فحص نوع الملف من البايتات، ملكية التنزيل، رفض المجهول |
+| `test_marketplace.py` | تدفق السلة والطلب متعدد البائعين والعمولات والإرجاع وإشعارات وحدود الأدوار |
 
 ## المطلوب لاحقاً
 

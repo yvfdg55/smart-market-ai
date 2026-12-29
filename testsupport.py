@@ -85,3 +85,40 @@ def set_mfa_enabled(email: str, enabled: bool) -> None:
         connection.commit()
     finally:
         connection.close()
+
+
+def make_customer(app, email: str):
+    """A signed-in customer client."""
+    customer = TestClient(app)
+    _, token = register_and_login(customer, email, role="CUSTOMER")
+    return customer, token
+
+
+def make_seller(app, email: str, slug: str):
+    """A seller with one store: returns (client, csrf_token, store_id)."""
+    seller = TestClient(app)
+    _, token = register_and_login(seller, email, role="SELLER")
+    created = seller.post(
+        f"{API}/seller/store",
+        json={"name": f"Shop {slug}", "slug": slug},
+        headers=csrf(token),
+    )
+    assert created.status_code == 201, created.text
+    return seller, token, created.json()["id"]
+
+
+def create_product(seller, token: str, slug: str, price_cents: int, stock: int = 5, status: str = "published"):
+    response = seller.post(
+        f"{API}/seller/products",
+        json={
+            "slug": slug,
+            "name_ar": f"منتج {slug}",
+            "name_en": f"Item {slug}",
+            "price_cents": price_cents,
+            "stock_quantity": stock,
+            "status": status,
+        },
+        headers=csrf(token),
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
