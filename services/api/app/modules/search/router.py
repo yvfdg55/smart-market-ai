@@ -37,6 +37,7 @@ class SearchItemOut(BaseModel):
 class SearchOut(BaseModel):
     query: str
     mode: str
+    sort: str
     items: list[SearchItemOut]
 
 
@@ -64,6 +65,7 @@ async def search_products_endpoint(
     session: DB,
     q: str = Query(min_length=1, max_length=200),
     mode: Literal["semantic", "keyword", "hybrid"] = "semantic",
+    sort: Literal["relevance", "price_asc", "price_desc", "newest"] = "relevance",
     category_id: uuid.UUID | None = None,
     store_id: uuid.UUID | None = None,
     limit: int = Query(default=20, ge=1, le=50),
@@ -72,11 +74,17 @@ async def search_products_endpoint(
         session,
         q,
         mode=mode,
+        sort=sort,
         category_id=category_id,
         store_id=store_id,
         limit=limit,
     )
-    return SearchOut(query=q, mode=mode, items=[_item(product, score) for product, score in results])
+    return SearchOut(
+        query=q,
+        mode=mode,
+        sort=sort,
+        items=[_item(product, score) for product, score in results],
+    )
 
 
 @similar_router.get("", response_model=SimilarOut)

@@ -190,3 +190,68 @@ def test_reindex_is_admin_only_and_restores_missing_vectors(app) -> None:
     anon = TestClient(app)
     items = anon.get(f"{API}/search/products?q=قهوة%20عربية&mode=semantic").json()["items"]
     assert items and items[0]["id"] == coffee["id"]
+
+
+def _buy(customer, token: str, product_id: str) -> None:
+    assert customer.post(
+        f"{API}/cart/items", json={"product_id": product_id, "quantity": 1}, headers=csrf(token)
+    ).status_code == 201
+    order = customer.post(f"{API}/orders/checkout", json={"shipping": SHIPPING}, headers=csrf(token)).json()
+    assert customer.post(f"{API}/orders/{order['id']}/pay", headers=csrf(token)).status_code == 200
+
+
+def test_collaborative_recommendations_follow_co_purchases(app) -> None:
+    _seller, _token, coffee, tea, phone = _seed_catalog(app)
+    first, ftoken = make_customer(app, "cf-first@example.com")
+    second, stoken = make_customer(app, "cf-second@example.com")
+    target, ttoken = make_customer(app, "cf-target@example.com")
+
+    # Two earlier buyers of coffee; one of them also bought tea.
+    _buy(first, ftoken, coffee["id"])
+    _buy(second, stoken, coffee["id"])
+    _buy(second, stoken, tea["id"])
+    _buy(target, ttoken, coffee["id"])
+
+    collab = target.get(f"{API}/ai/recommendations?strategy=collaborative")
+    assert collab.status_code == 200, collab.text
+    payload = collab.json()
+    assert payload["strategy"] == "collaborative"
+    items = payload["items"]
+    assert items, "no collaborative recommendations"
+    assert items[0]["id"] == tea["id"]
+    assert items[0]["reason"] == "collaborative"
+    assert all(item["id"] != coffee["id"] for item in items)
+
+    content = target.get(f"{API}/ai/recommendations?strategy=content").json()
+    assert content["strategy"] == "content"
+    assert all(item["reason"] == "content" for item in content["items"][:2])
+    assert all(item["id"] != coffee["id"] for item in content["items"])
+
+    hybrid = target.get(f"{API}/ai/recommendations").json()
+    assert hybrid["strategy"] == "hybrid"
+    assert hybrid["items"][0]["id"] == tea["id"]
+    assert hybrid["items"][0]["reason"] in {"hybrid", "content", "collaborative"}
+
+    # A customer with no purchases of their own gets no cross-customer leakage:
+    # only public, published products, and popular fallback.
+    new_customer, _ = make_customer(app, "cf-new@example.com")
+    fresh = new_customer.get(f"{API}/ai/recommendations").json()
+    assert all(item["reason"] == "popular" for item in fresh["items"])
+    assert {item["id"] for item in fresh["items"]} <= {coffee["id"], tea["id"], phone["id"]}
+
+
+def test_search_sort_options_order_results(app) -> None:
+    _seller, _token, coffee, tea, phone = _seed_catalog(app)
+    anon = TestClient(app)
+
+    asc = anon.get(f"{API}/search/products?q=منتج&mode=semantic&sort=price_asc").json()
+    assert asc["sort"] == "price_asc"
+    prices = [item["price_cents"] for item in asc["items"]]
+    assert prices == sorted(prices)
+    desc = anon.get(f"{API}/search/products?q=منتج&mode=semantic&sort=price_desc").json()
+    assert [item["price_cents"] for item in desc["items"]] == sorted(prices, reverse=True)
+    newest = anon.get(f"{API}/search/products?q=منتج&mode=semantic&sort=newest").json()
+    assert newest["sort"] == "newest"
+    assert {item["id"] for item in newest["items"]} == {coffee["id"], tea["id"], phone["id"]}
+    bad_sort = anon.get(f"{API}/search/products?q=منتج&sort=random")
+    assert bad_sort.status_code == 422

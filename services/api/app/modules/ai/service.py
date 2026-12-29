@@ -20,6 +20,7 @@ from app.modules.ai.models import ProductEmbedding
 from app.modules.catalog.models import Product
 
 SearchMode = Literal["semantic", "keyword", "hybrid"]
+SortMode = Literal["relevance", "price_asc", "price_desc", "newest"]
 _TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
 
 
@@ -247,7 +248,7 @@ def _overlap(query_tokens: set[str], product: Product) -> float:
     return len(query_tokens & text_tokens) / len(query_tokens)
 
 
-async def search_products(
+async def _scored_search(
     session: AsyncSession,
     query: str,
     *,
@@ -284,6 +285,40 @@ async def search_products(
     products = await _products_in_order(session, [product_id for product_id, _ in ordered])
     by_id = {product.id: product for product in products}
     return [(by_id[product_id], score) for product_id, score in ordered if product_id in by_id]
+
+
+async def search_products(
+    session: AsyncSession,
+    query: str,
+    *,
+    mode: SearchMode = "semantic",
+    sort: SortMode = "relevance",
+    category_id: uuid.UUID | None = None,
+    store_id: uuid.UUID | None = None,
+    limit: int = 20,
+) -> list[tuple[Product, float]]:
+    if sort == "relevance":
+        return await _scored_search(
+            session, query, mode=mode, category_id=category_id, store_id=store_id, limit=limit
+        )
+    # Sorting by field applies to the best 100 relevance candidates so the
+    # ranking remains bounded; ties keep relevance order.
+    candidates = await _scored_search(
+        session, query, mode=mode, category_id=category_id, store_id=store_id, limit=100
+    )
+    if sort == "price_asc":
+        candidates.sort(key=lambda pair: (pair[0].price_cents, -pair[1]))
+    elif sort == "price_desc":
+        candidates.sort(key=lambda pair: (-pair[0].price_cents, -pair[1]))
+    else:
+        candidates.sort(key=lambda pair: (-ensure_utc_ts(pair[0].created_at), -pair[1]))
+    return candidates[:limit]
+
+
+def ensure_utc_ts(value: Any) -> float:
+    from app.core.timeutil import ensure_utc
+
+    return ensure_utc(value).timestamp()
 
 
 async def similar_products(
@@ -351,10 +386,91 @@ async def _popular_products(
     return ranked
 
 
+async def _purchase_baskets(session: AsyncSession) -> dict[uuid.UUID, set[uuid.UUID]]:
+    """One basket per customer: every product they have actually paid for."""
+    from app.modules.orders.models import Order, OrderItem, Suborder
+
+    rows = await session.execute(
+        select(Order.customer_id, OrderItem.product_id)
+        .join(Suborder, Suborder.order_id == Order.id)
+        .join(OrderItem, OrderItem.suborder_id == Suborder.id)
+        .where(Order.status != "pending_payment", OrderItem.product_id.is_not(None))
+    )
+    baskets: dict[uuid.UUID, set[uuid.UUID]] = {}
+    for customer_id, product_id in rows.all():
+        if product_id is not None:
+            baskets.setdefault(customer_id, set()).add(product_id)
+    return baskets
+
+
+async def collaborative_scores(
+    session: AsyncSession,
+    seed_ids: set[uuid.UUID],
+    *,
+    exclude_ids: list[uuid.UUID] | None = None,
+    limit: int = 20,
+) -> list[tuple[Product, float]]:
+    """Item-item co-purchase scores normalised to the best match in (0, 1]."""
+    if not seed_ids:
+        return []
+    baskets = await _purchase_baskets(session)
+    popularity: dict[uuid.UUID, int] = {}
+    co: dict[uuid.UUID, float] = {}
+    for items in baskets.values():
+        for item in items:
+            popularity[item] = popularity.get(item, 0) + 1
+        shared_seeds = items & seed_ids
+        if not shared_seeds:
+            continue
+        for candidate in items - seed_ids:
+            # Weight each basket by how specific its seed overlap is.
+            co[candidate] = co.get(candidate, 0.0) + 1.0 / len(shared_seeds)
+    if not co:
+        return []
+    seed_popularity = max(1, sum(popularity.get(seed, 0) for seed in seed_ids))
+    scored = {
+        candidate: weight / ((seed_popularity * popularity.get(candidate, 1)) ** 0.5)
+        for candidate, weight in co.items()
+    }
+    peak = max(scored.values()) or 1.0
+    excluded = set(exclude_ids or [])
+    ordered = sorted(scored.items(), key=lambda pair: pair[1], reverse=True)[: max(limit * 3, limit)]
+    candidates = [
+        (candidate, value / peak) for candidate, value in ordered if candidate not in excluded
+    ]
+    ids = [candidate for candidate, _ in candidates]
+    if not ids:
+        return []
+    rows = (
+        await session.execute(
+            select(Product).where(Product.id.in_(ids), Product.status == "published")
+        )
+    ).scalars()
+    by_id = {product.id: product for product in rows}
+    results: list[tuple[Product, float]] = []
+    for candidate, score in candidates:
+        product = by_id.get(candidate)
+        if product is not None:
+            results.append((product, score))
+        if len(results) >= limit:
+            break
+    return results
+
+
 async def recommend_for_customer(
-    session: AsyncSession, customer_id: uuid.UUID, *, limit: int = 8
+    session: AsyncSession,
+    customer_id: uuid.UUID,
+    *,
+    limit: int = 8,
+    strategy: str = "hybrid",
 ) -> list[tuple[Product, float, str]]:
-    """Content-based recommendations from the customer's own signals, with a popular fallback."""
+    """Recommendations from the customer's own signals.
+
+    ``strategy``: ``content`` (embedding similarity to the profile),
+    ``collaborative`` (item-item co-purchase), or ``hybrid`` (blended).
+    Items the customer already owns or saved are excluded; the tail is filled
+    with best sellers.
+    """
     from app.modules.cart.models import Cart, CartItem
     from app.modules.orders.models import Order, OrderItem, Suborder
     from app.modules.wishlist.models import WishlistItem
@@ -373,61 +489,102 @@ async def recommend_for_customer(
         )
     ).scalars()
     signal_ids.update(cart_ids)
-    order_ids = (
-        await session.execute(
-            select(OrderItem.product_id)
-            .join(Suborder, Suborder.id == OrderItem.suborder_id)
-            .join(Order, Order.id == Suborder.order_id)
-            .where(Order.customer_id == customer_id, OrderItem.product_id.is_not(None))
-            .limit(200)
-        )
-    ).scalars()
-    signal_ids.update(product_id for product_id in order_ids if product_id is not None)
-
-    if not signal_ids:
-        popular = await _popular_products(session, limit=limit)
-        return [(product, 0.0, "popular") for product in popular]
-
-    vectors = (
+    order_ids = set(
         (
             await session.execute(
-                select(ProductEmbedding.embedding).where(ProductEmbedding.product_id.in_(list(signal_ids)))
+                select(OrderItem.product_id)
+                .join(Suborder, Suborder.id == OrderItem.suborder_id)
+                .join(Order, Order.id == Suborder.order_id)
+                .where(Order.customer_id == customer_id, OrderItem.product_id.is_not(None))
+                .limit(200)
             )
         )
         .scalars()
         .all()
     )
-    if not vectors:
-        # Signals exist but none are indexed (e.g. draft products only): fall back.
-        popular = await _popular_products(session, limit=limit, exclude_ids=list(signal_ids))
+    order_ids = {product_id for product_id in order_ids if product_id is not None}
+    signal_ids.update(order_ids)
+
+    if not signal_ids:
+        popular = await _popular_products(session, limit=limit)
         return [(product, 0.0, "popular") for product in popular]
 
-    profile = [0.0] * len(vectors[0])
-    for vector in vectors:
-        for index, value in enumerate(vector):
-            profile[index] += value
-    norm = sum(value * value for value in profile) ** 0.5
-    if norm == 0:
-        popular = await _popular_products(session, limit=limit, exclude_ids=list(signal_ids))
-        return [(product, 0.0, "popular") for product in popular]
-    profile = [value / norm for value in profile]
+    content_results: list[tuple[Product, float]] = []
+    if strategy in ("content", "hybrid"):
+        vectors = (
+            (
+                await session.execute(
+                    select(ProductEmbedding.embedding).where(
+                        ProductEmbedding.product_id.in_(list(signal_ids))
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if vectors:
+            profile = [0.0] * len(vectors[0])
+            for vector in vectors:
+                for index, value in enumerate(vector):
+                    profile[index] += value
+            norm = sum(value * value for value in profile) ** 0.5
+            if norm > 0:
+                profile = [value / norm for value in profile]
+                scored = await _score_vector(
+                    session,
+                    profile,
+                    category_id=None,
+                    store_id=None,
+                    exclude_ids=list(signal_ids),
+                    limit=limit * 2,
+                )
+                products = await _products_in_order(session, [product_id for product_id, _ in scored])
+                score_by_id = dict(scored)
+                content_results = [(product, score_by_id[product.id]) for product in products]
 
-    scored = await _score_vector(
-        session,
-        profile,
-        category_id=None,
-        store_id=None,
-        exclude_ids=list(signal_ids),
-        limit=limit,
-    )
-    results = await _products_in_order(session, [product_id for product_id, _ in scored])
-    score_by_id = dict(scored)
-    recommendations = [(product, score_by_id[product.id], "content") for product in results]
-    if len(recommendations) < limit:
-        seen = signal_ids | {product.id for product, _, _ in recommendations}
-        filler = await _popular_products(session, limit=limit - len(recommendations), exclude_ids=list(seen))
-        recommendations.extend((product, 0.0, "popular") for product in filler)
-    return recommendations
+    collab_results: list[tuple[Product, float]] = []
+    if strategy in ("collaborative", "hybrid"):
+        seed = order_ids or signal_ids
+        collab_results = await collaborative_scores(
+            session, seed, exclude_ids=list(signal_ids), limit=limit * 2
+        )
+
+    if strategy == "content":
+        merged = [(product, score, "content") for product, score in content_results]
+    elif strategy == "collaborative":
+        merged = [(product, score, "collaborative") for product, score in collab_results]
+    else:
+        merged_by_id: dict[uuid.UUID, dict[str, Any]] = {}
+        for product, score in content_results:
+            merged_by_id.setdefault(product.id, {"product": product, "content": None, "collab": None})[
+                "content"
+            ] = score
+        for product, score in collab_results:
+            merged_by_id.setdefault(product.id, {"product": product, "content": None, "collab": None})[
+                "collab"
+            ] = score
+        merged = []
+        for entry in merged_by_id.values():
+            has_content = entry["content"] is not None
+            has_collab = entry["collab"] is not None
+            if has_content and has_collab:
+                final = 0.2 * entry["content"] + 0.8 * entry["collab"]
+                reason = "hybrid"
+            elif has_content:
+                final = entry["content"]
+                reason = "content"
+            else:
+                final = entry["collab"]
+                reason = "collaborative"
+            merged.append((entry["product"], final, reason))
+        merged.sort(key=lambda row: row[1], reverse=True)
+
+    results = merged[:limit]
+    if len(results) < limit:
+        seen = signal_ids | {product.id for product, _, _ in results}
+        filler = await _popular_products(session, limit=limit - len(results), exclude_ids=list(seen))
+        results.extend((product, 0.0, "popular") for product in filler)
+    return results
 
 
 # Kept importable for callers that refresh a vector in bulk after renames.

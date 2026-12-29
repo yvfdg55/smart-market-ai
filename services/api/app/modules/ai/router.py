@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict
@@ -36,6 +36,7 @@ class RecommendationItemOut(BaseModel):
 
 
 class RecommendationsOut(BaseModel):
+    strategy: str
     items: list[RecommendationItemOut]
 
 
@@ -48,9 +49,11 @@ async def recommendations(
     auth: Annotated[AuthContext, Depends(require_capability(Capability.AI_RECOMMEND_READ))],
     session: DB,
     limit: int = Query(default=8, ge=1, le=20),
+    strategy: Literal["content", "collaborative", "hybrid"] = "hybrid",
 ) -> RecommendationsOut:
-    rows = await service.recommend_for_customer(session, auth.user.id, limit=limit)
+    rows = await service.recommend_for_customer(session, auth.user.id, limit=limit, strategy=strategy)
     return RecommendationsOut(
+        strategy=strategy,
         items=[
             RecommendationItemOut(
                 id=product.id,
