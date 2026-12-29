@@ -26,6 +26,7 @@ from app.modules.health.router import router as health_router
 from app.modules.identity.router import router as identity_router
 from app.modules.media.router import router as media_router
 from app.modules.notifications.router import router as notifications_router
+from app.modules.tickets.router import router as tickets_router
 from app.modules.orders.router import customer_router as orders_customer_router
 from app.modules.orders.router import seller_router as orders_seller_router
 from app.modules.stores.router import router as stores_router
@@ -84,6 +85,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(orders_customer_router, prefix=settings.api_prefix)
     app.include_router(orders_seller_router, prefix=settings.api_prefix)
     app.include_router(notifications_router, prefix=settings.api_prefix)
+    app.include_router(tickets_router, prefix=settings.api_prefix)
 
     @app.get("/metrics", include_in_schema=False)
     async def metrics() -> Response:

@@ -43,6 +43,8 @@ class Capability(StrEnum):
     ADMIN_CATEGORY_MANAGE = "admin.category.manage"
 
     SUPPORT_TICKET_READ = "support.ticket.read"
+    SUPPORT_TICKET_CREATE = "support.ticket.create"
+    SUPPORT_TICKET_MANAGE = "support.ticket.manage"
 
     AI_TOOL_INVOKE = "ai.tool.invoke"
 
@@ -71,6 +73,8 @@ ROLE_CAPABILITIES: dict[Role, frozenset[Capability]] = {
             Capability.SELLER_ORDER_READ,
             Capability.SELLER_ANALYTICS_READ,
             Capability.SELLER_RETURN_MANAGE,
+            Capability.SUPPORT_TICKET_CREATE,
+            Capability.SUPPORT_TICKET_READ,
         }
     ),
     Role.CUSTOMER: frozenset(
@@ -80,12 +84,15 @@ ROLE_CAPABILITIES: dict[Role, frozenset[Capability]] = {
             Capability.ORDER_PLACE,
             Capability.ORDER_READ_OWN,
             Capability.ORDER_RETURN_REQUEST,
+            Capability.SUPPORT_TICKET_CREATE,
+            Capability.SUPPORT_TICKET_READ,
         }
     ),
     Role.SUPPORT: frozenset(
         {
             Capability.CATALOG_BROWSE,
             Capability.SUPPORT_TICKET_READ,
+            Capability.SUPPORT_TICKET_MANAGE,
         }
     ),
     Role.AI_AGENT: frozenset(

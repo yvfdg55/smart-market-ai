@@ -195,3 +195,28 @@ export interface ReturnItem {
   status: string;
   created_at: string;
 }
+
+export interface Ticket {
+  id: string;
+  customer_id: string;
+  order_id: string | null;
+  subject: string;
+  status: string;
+  priority: string;
+  assigned_to: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TicketMessageItem {
+  id: string;
+  author_id: string;
+  author_role: string;
+  body: string;
+  is_internal: boolean;
+  created_at: string;
+}
+
+export interface TicketDetail extends Ticket {
+  messages: TicketMessageItem[];
+}

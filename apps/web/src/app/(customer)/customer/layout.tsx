@@ -37,6 +37,9 @@ export default async function CustomerLayout({ children }: { children: ReactNode
                 <Link href="/customer/notifications" className="hover:underline">
                   {t(locale, "nav.notifications")}
                 </Link>
+                <Link href="/customer/support" className="hover:underline">
+                  {t(locale, "nav.support")}
+                </Link>
               </>
             ) : null}
             {me?.capabilities.includes("seller.store.read") ? (
@@ -47,6 +50,11 @@ export default async function CustomerLayout({ children }: { children: ReactNode
             {me?.capabilities.includes("admin.user.read") ? (
               <Link href="/admin" className="hover:underline">
                 {t(locale, "nav.admin")}
+              </Link>
+            ) : null}
+            {me?.capabilities.includes("support.ticket.manage") ? (
+              <Link href="/support" className="hover:underline">
+                {t(locale, "support.title")}
               </Link>
             ) : null}
           </nav>

@@ -141,5 +141,22 @@
   "status.draft": "Draft",
   "status.archived": "Archived",
   "status.active": "Active",
-  "status.suspended": "Suspended"
+  "status.suspended": "Suspended",
+  "nav.support": "Support",
+  "support.title": "Support",
+  "support.tickets": "Tickets",
+  "support.new": "New ticket",
+  "support.subject": "Subject",
+  "support.body": "Message",
+  "support.send": "Send",
+  "support.reply": "Reply",
+  "support.internalNote": "Internal note",
+  "support.internalBadge": "Internal",
+  "support.escalate": "Escalate",
+  "support.close": "Close",
+  "support.pending": "Pending",
+  "support.none": "No tickets.",
+  "status.open": "Open",
+  "status.escalated": "Escalated",
+  "status.closed": "Closed"
 }

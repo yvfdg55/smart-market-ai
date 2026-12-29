@@ -141,5 +141,22 @@
   "status.draft": "مسودة",
   "status.archived": "مؤرشف",
   "status.active": "نشط",
-  "status.suspended": "موقوف"
+  "status.suspended": "موقوف",
+  "nav.support": "الدعم",
+  "support.title": "الدعم",
+  "support.tickets": "التذاكر",
+  "support.new": "تذكرة جديدة",
+  "support.subject": "الموضوع",
+  "support.body": "الرسالة",
+  "support.send": "إرسال",
+  "support.reply": "رد",
+  "support.internalNote": "ملاحظة داخلية",
+  "support.internalBadge": "داخلي",
+  "support.escalate": "تصعيد",
+  "support.close": "إغلاق",
+  "support.pending": "قيد المعالجة",
+  "support.none": "لا توجد تذاكر.",
+  "status.open": "مفتوحة",
+  "status.escalated": "مصعّدة",
+  "status.closed": "مغلقة"
 }
