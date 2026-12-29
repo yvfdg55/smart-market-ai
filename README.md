@@ -79,6 +79,7 @@ uvicorn app.main:app --reload
 - [x] دور تشغيل بلا صلاحيات إنشاء ولا superuser (متحقق عملياً)
 - [x] `security-tests/` + `docs/SECURITY.md`
 - [x] اختبار «صفر اتصال خارجي» (فحص ثابت + حجب sockets أثناء الطلب)
+- [x] `docker-compose config` صالح + `nginx -t` ناجح + `pip-audit`: لا ثغرات معروفة
 - [ ] تشغيل `docker compose up` على جهاز فيه Docker (لم يتوفر daemon في بيئة التنفيذ)
 
 ## Next phases

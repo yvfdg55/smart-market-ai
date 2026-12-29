@@ -147,7 +147,9 @@ grafana ── query ──> prometheus                    [شبكة monitoring 
   - `smart_market_migrator` و`smart_market_app` ليسا superuser.
   - `/health` = 200 مع رؤوس الأمان، `/api/v1/health/ready` = `ready` مع database+cache = true، مسار مجهول = 404 بالحزم الموحّدة، `X-Request-ID` يُعاد.
 - `nginx -t` نجح على إعداد البوابة (بعد استبدال اسم خدمة `api` بعنوان محلي للفحص فقط).
-- Docker غير متاح داخل بيئة التطوير هذه، فلم يُنفَّذ `docker compose up`؛ تحققنا من صلاحية ملفات Compose نحويًا ومن تشغيل المكوّنات يدوياً. يجب تشغيل `docker compose up` على جهاز فيه Docker قبل اعتماد إغلاق المرحلة 0 نهائياً.
+- `docker-compose config --quiet` نجح على ملف Compose كاملاً (تحقق من المخطط والمتغيرات، بلا حاجة لـ daemon).
+- `pip-audit -r services/api/requirements.txt`: **لا ثغرات معروفة**.
+- Docker (daemon) غير متاح داخل بيئة التطوير هذه، فلم يُنفَّذ `docker compose up`؛ تم التحقق من مخطط Compose، وإعداد nginx، وترحيلات PostgreSQL، وتشغيل الـ API فعلياً ضد Postgres وRedis محليين. يبقى بند واحد لإغلاق نهائي: `docker compose up -d --build` على جهاز فيه Docker.
 
 ## 13. سجل التغييرات
 
