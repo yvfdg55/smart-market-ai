@@ -14,7 +14,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from app.core.config import Settings, get_settings
 from app.core.db import dispose_engine
 from app.core.errors import register_exception_handlers
-from app.core.middleware import MetricsMiddleware, RequestContextMiddleware
+from app.core.middleware import MetricsMiddleware, RequestContextMiddleware, SessionCommitMiddleware
 from app.modules.addresses.router import router as addresses_router
 from app.modules.admin.router import router as admin_router
 from app.modules.analytics.router import router as analytics_router
@@ -71,6 +71,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
     app.add_middleware(RequestContextMiddleware, request_id_header=settings.request_id_header)
     app.add_middleware(MetricsMiddleware)
+    app.add_middleware(SessionCommitMiddleware)
 
     if settings.cors_origins:
         app.add_middleware(

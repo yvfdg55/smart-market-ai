@@ -17,6 +17,8 @@ interface Params {
 
 interface SearchParams {
   error?: string;
+  asked?: string;
+  wishlisted?: string;
 }
 
 export default async function ProductDetailPage({
@@ -92,6 +94,11 @@ export default async function ProductDetailPage({
           ) : null}
 
           {query.error && query.error !== "question_pending" ? <ErrorBanner>{t(locale, "common.error")}</ErrorBanner> : null}
+          {query.wishlisted ? (
+            <p role="status" className="rounded-lg border border-success/40 bg-success/10 p-3 text-sm text-success">
+              {t(locale, "wishlist.added")}
+            </p>
+          ) : null}
 
           {session ? (
             <Card>
@@ -198,6 +205,11 @@ export default async function ProductDetailPage({
 
       <section className="flex flex-col gap-3">
         <h2 className="text-lg font-semibold">{t(locale, "questions.title")}</h2>
+        {query.asked ? (
+          <p role="status" className="rounded-lg border border-success/40 bg-success/10 p-3 text-sm text-success">
+            {t(locale, "questions.asked")}
+          </p>
+        ) : null}
         {query.error === "question_pending" ? (
           <p role="status" className="rounded-lg border border-accent/40 bg-accent/10 p-3 text-sm text-accent">
             {t(locale, "questions.pending")}

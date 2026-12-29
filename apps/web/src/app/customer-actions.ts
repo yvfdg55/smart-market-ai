@@ -15,6 +15,7 @@ export async function addWishlistAction(formData: FormData): Promise<void> {
     redirect(`/customer/products/${productId}?error=1`);
   }
   revalidatePath(`/customer/products/${productId}`);
+  redirect(`/customer/products/${productId}?wishlisted=1`);
 }
 
 export async function removeWishlistAction(formData: FormData): Promise<void> {
@@ -99,6 +100,7 @@ export async function askQuestionAction(formData: FormData): Promise<void> {
     redirect(`/customer/products/${productId}?error=${code || "1"}`);
   }
   revalidatePath(`/customer/products/${productId}`);
+  redirect(`/customer/products/${productId}?asked=1`);
 }
 
 export async function changePasswordAction(formData: FormData): Promise<void> {

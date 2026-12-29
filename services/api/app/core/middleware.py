@@ -90,3 +90,35 @@ class MetricsMiddleware:
             method = scope.get("method", "GET")
             REQUEST_COUNT.labels(method=method, route=path, status=str(status)).inc()
             REQUEST_LATENCY.labels(method=method, route=path).observe(time.perf_counter() - started)
+
+
+class SessionCommitMiddleware:
+    """Commits the request's DB session before the response starts.
+
+    FastAPI runs ``yield`` dependency teardown after the response has been
+    sent, so without this a client could read the database before its write
+    was committed (for example signing in immediately after registering).
+    Only successful responses (< 400) are committed; anything else is left
+    to the session's rollback on close.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        committed = False
+
+        async def send_with_commit(message: Message) -> None:
+            nonlocal committed
+            if message["type"] == "http.response.start" and not committed:
+                committed = True
+                session = scope.get("db_session")
+                if session is not None and message.get("status", 500) < 400 and session.in_transaction():
+                    await session.commit()
+            await send(message)
+
+        await self.app(scope, receive, send_with_commit)

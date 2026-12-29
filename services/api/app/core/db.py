@@ -9,6 +9,7 @@ from sqlalchemy import MetaData, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
+from starlette.requests import Request
 
 from app.core.config import get_settings
 
@@ -61,12 +62,17 @@ async def get_session() -> AsyncIterator[AsyncSession]:
         yield session
 
 
-async def get_db() -> AsyncIterator[AsyncSession]:
-    """Request-scoped session that commits on success and rolls back on error."""
+async def get_db(request: Request) -> AsyncIterator[AsyncSession]:
+    """Request-scoped session.
+
+    Successful responses are committed by ``SessionCommitMiddleware`` right
+    before the response starts, so a client never reads before its write is
+    visible; failed requests are rolled back here and left uncommitted.
+    """
     async with get_sessionmaker()() as session:
+        request.scope["db_session"] = session
         try:
             yield session
-            await session.commit()
         except Exception:
             await session.rollback()
             raise

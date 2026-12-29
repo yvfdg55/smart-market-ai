@@ -273,5 +273,7 @@
   "seller.stockUpdated": "Stock updated",
   "seller.reviews": "Store reviews",
   "seller.notifications": "Notifications",
-  "seller.noReviews": "No reviews yet"
+  "seller.noReviews": "No reviews yet",
+  "questions.asked": "Your question was sent; the seller will answer soon.",
+  "wishlist.added": "Added to your wishlist."
 }

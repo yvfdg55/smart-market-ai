@@ -273,5 +273,7 @@
   "seller.stockUpdated": "تم تحديث المخزون",
   "seller.reviews": "تقييمات المتجر",
   "seller.notifications": "الإشعارات",
-  "seller.noReviews": "لا توجد تقييمات بعد"
+  "seller.noReviews": "لا توجد تقييمات بعد",
+  "questions.asked": "تم إرسال سؤالك، وسيرد البائع قريباً",
+  "wishlist.added": "تمت الإضافة إلى المفضلة"
 }

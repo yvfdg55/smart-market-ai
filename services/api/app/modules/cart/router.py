@@ -8,6 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db
@@ -54,11 +55,19 @@ class CartOut(BaseModel):
 async def _get_or_create_cart(session: AsyncSession, customer_id: uuid.UUID) -> Cart:
     result = await session.execute(select(Cart).where(Cart.customer_id == customer_id))
     cart = result.scalar_one_or_none()
-    if cart is None:
-        cart = Cart(customer_id=customer_id)
-        session.add(cart)
-        await session.flush()
-    return cart
+    if cart is not None:
+        return cart
+    # Two requests for the same customer can race here (page render + prefetch):
+    # insert inside a savepoint and fall back to the row the winner created.
+    try:
+        async with session.begin_nested():
+            cart = Cart(customer_id=customer_id)
+            session.add(cart)
+            await session.flush()
+        return cart
+    except IntegrityError:
+        result = await session.execute(select(Cart).where(Cart.customer_id == customer_id))
+        return result.scalar_one()
 
 
 async def _resolve_line(

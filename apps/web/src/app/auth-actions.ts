@@ -14,6 +14,7 @@ export interface AuthFormState {
 function homeFor(capabilities: string[]): string {
   if (capabilities.includes("seller.store.read")) return "/seller";
   if (capabilities.includes("admin.user.read")) return "/admin";
+  if (capabilities.includes("support.ticket.manage")) return "/support";
   return "/customer";
 }
 
