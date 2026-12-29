@@ -17,6 +17,7 @@ from app.core.errors import register_exception_handlers
 from app.core.middleware import MetricsMiddleware, RequestContextMiddleware, SessionCommitMiddleware
 from app.modules.addresses.router import router as addresses_router
 from app.modules.admin.router import router as admin_router
+from app.modules.ai.router import router as ai_router
 from app.modules.analytics.router import router as analytics_router
 from app.modules.audit import models as _audit_models  # noqa: F401 - registers tables on Base.metadata
 from app.modules.cart.router import router as cart_router
@@ -35,6 +36,8 @@ from app.modules.questions.router import seller_router as questions_seller_route
 from app.modules.reviews.router import mine_router as reviews_mine_router
 from app.modules.reviews.router import router as reviews_router
 from app.modules.reviews.router import seller_router as reviews_seller_router
+from app.modules.search.router import public_router as search_public_router
+from app.modules.search.router import similar_router as search_similar_router
 from app.modules.stores.router import router as stores_router
 from app.modules.tickets.router import router as tickets_router
 from app.modules.wishlist.router import router as wishlist_router
@@ -103,6 +106,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(questions_public_router, prefix=settings.api_prefix)
     app.include_router(questions_seller_router, prefix=settings.api_prefix)
     app.include_router(analytics_router, prefix=settings.api_prefix)
+    app.include_router(ai_router, prefix=settings.api_prefix)
+    app.include_router(search_public_router, prefix=settings.api_prefix)
+    app.include_router(search_similar_router, prefix=settings.api_prefix)
 
     @app.get("/metrics", include_in_schema=False)
     async def metrics() -> Response:

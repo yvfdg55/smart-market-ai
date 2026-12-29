@@ -29,6 +29,9 @@ PUBLIC_ALLOWLIST = {
     "/api/v1/catalog/products/{product_id}/reviews",
     # Reading answered product questions is public; asking one is not.
     "/api/v1/catalog/products/{product_id}/questions",
+    # Public search and similar products only ever expose published products.
+    "/api/v1/search/products",
+    "/api/v1/catalog/products/{product_id}/similar",
 }
 
 _ANY_UUID = "00000000-0000-0000-0000-000000000000"

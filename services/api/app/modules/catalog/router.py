@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import record_audit
 from app.core.db import get_db
 from app.core.errors import ApiError
+from app.modules.ai import service as ai_service
 from app.modules.catalog.models import Category, Product, ProductImage, ProductVariant
 from app.modules.catalog.schemas import (
     CategoryOut,
@@ -178,6 +179,7 @@ async def create_product(
         await _attach_image(session, product, media_id, position, auth.user.id)
 
     await session.refresh(product)
+    await ai_service.upsert_product_embedding(session, product)
     await record_audit(
         session,
         action="product.created",
@@ -237,6 +239,7 @@ async def update_product(
         ]
     await session.flush()
     await session.refresh(product)
+    await ai_service.upsert_product_embedding(session, product)
     await record_audit(
         session,
         action="product.updated",
@@ -258,6 +261,7 @@ async def archive_product(
     product = await _owned_product(session, product_id, _require_store_id(auth))
     product.status = "archived"
     await session.flush()
+    await ai_service.upsert_product_embedding(session, product)
     await record_audit(
         session,
         action="product.archived",

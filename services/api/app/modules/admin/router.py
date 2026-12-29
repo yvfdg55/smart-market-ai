@@ -21,6 +21,7 @@ from app.core.db import get_db
 from app.core.errors import ApiError
 from app.core.timeutil import ensure_utc, utcnow
 from app.modules.admin.models import PlatformSetting
+from app.modules.ai import service as ai_service
 from app.modules.audit.models import AuditEvent
 from app.modules.catalog.models import Category, Product
 from app.modules.identity.deps import AuthContext, require_capability
@@ -450,6 +451,7 @@ async def moderate_product(
     previous = product.status
     product.status = payload.status
     await session.flush()
+    await ai_service.upsert_product_embedding(session, product)
     await record_audit(
         session,
         action="admin.product_status_changed",

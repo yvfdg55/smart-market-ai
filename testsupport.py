@@ -107,13 +107,27 @@ def make_seller(app, email: str, slug: str):
     return seller, token, created.json()["id"]
 
 
-def create_product(seller, token: str, slug: str, price_cents: int, stock: int = 5, status: str = "published"):
+def create_product(
+    seller,
+    token: str,
+    slug: str,
+    price_cents: int,
+    stock: int = 5,
+    status: str = "published",
+    *,
+    name_ar: str | None = None,
+    name_en: str | None = None,
+    description_ar: str = "",
+    description_en: str = "",
+):
     response = seller.post(
         f"{API}/seller/products",
         json={
             "slug": slug,
-            "name_ar": f"منتج {slug}",
-            "name_en": f"Item {slug}",
+            "name_ar": name_ar or f"منتج {slug}",
+            "name_en": name_en or f"Item {slug}",
+            "description_ar": description_ar,
+            "description_en": description_en,
             "price_cents": price_cents,
             "stock_quantity": stock,
             "status": status,
