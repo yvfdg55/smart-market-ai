@@ -314,3 +314,42 @@ export interface AdminRefund {
   created_at: string;
   decided_at: string | null;
 }
+
+export interface AdminReportSeriesPoint {
+  date: string;
+  gross_cents: number;
+  commission_cents: number;
+  orders: number;
+}
+
+export interface AdminReport {
+  days: number;
+  currency: string;
+  orders_count: number;
+  gross_sales_cents: number;
+  commission_cents: number;
+  refunds_cents: number;
+  platform_revenue_cents: number;
+  users_count: number;
+  stores_count: number;
+  products_count: number;
+  series: AdminReportSeriesPoint[];
+}
+
+export interface SecuritySummary {
+  active_sessions: number;
+  failed_logins_24h: number;
+  privileged_accounts: number;
+  privileged_mfa_enabled: number;
+  recent_events: AuditEvent[];
+}
+
+export interface MyReviewItem {
+  id: string;
+  product_id: string;
+  product_name_ar: string;
+  product_name_en: string;
+  rating: number;
+  comment: string;
+  created_at: string;
+}

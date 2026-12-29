@@ -26,6 +26,9 @@ export default async function CustomerLayout({ children }: { children: ReactNode
             <Link href="/customer/products" className="hover:underline">
               {t(locale, "nav.products")}
             </Link>
+            <Link href="/customer/categories" className="hover:underline">
+              {t(locale, "nav.categories")}
+            </Link>
             {me ? (
               <>
                 <Link href="/customer/cart" className="hover:underline">
@@ -45,6 +48,9 @@ export default async function CustomerLayout({ children }: { children: ReactNode
                 </Link>
                 <Link href="/customer/support" className="hover:underline">
                   {t(locale, "nav.support")}
+                </Link>
+                <Link href="/customer/reviews" className="hover:underline">
+                  {t(locale, "nav.reviews")}
                 </Link>
                 <Link href="/customer/profile" className="hover:underline">
                   {t(locale, "nav.profile")}

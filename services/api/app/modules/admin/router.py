@@ -7,21 +7,22 @@ to SUPER_ADMIN, and no administrator can change their own role.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import record_audit
 from app.core.db import get_db
 from app.core.errors import ApiError
+from app.core.timeutil import ensure_utc, utcnow
 from app.modules.audit.models import AuditEvent
-from app.modules.catalog.models import Category
+from app.modules.catalog.models import Category, Product
 from app.modules.identity.deps import AuthContext, require_capability
-from app.modules.identity.models import User
+from app.modules.identity.models import User, UserSession
 from app.modules.identity.rbac import Capability, Role
 from app.modules.orders.models import LedgerEntry, Order, ReturnRequest
 from app.modules.stores.models import Store
@@ -253,6 +254,152 @@ async def list_refunds(
         select(ReturnRequest).order_by(ReturnRequest.created_at.desc()).limit(limit)
     )
     return list(result.scalars().all())
+
+
+class ReportSeriesPoint(BaseModel):
+    date: date
+    gross_cents: int
+    commission_cents: int
+    orders: int
+
+
+class AdminReportOut(BaseModel):
+    days: int
+    currency: str
+    orders_count: int
+    gross_sales_cents: int
+    commission_cents: int
+    refunds_cents: int
+    platform_revenue_cents: int
+    users_count: int
+    stores_count: int
+    products_count: int
+    series: list[ReportSeriesPoint]
+
+
+@router.get("/reports", response_model=AdminReportOut)
+async def platform_report(
+    auth: Annotated[AuthContext, Depends(require_capability(Capability.ADMIN_ANALYTICS_READ))],
+    session: DB,
+    days: int = Query(default=30, ge=1, le=180),
+) -> AdminReportOut:
+    now = utcnow()
+    start = now - timedelta(days=days)
+    end_date = ensure_utc(now).date()
+    start_date = end_date - timedelta(days=days - 1)
+
+    entries = [
+        entry
+        for entry in (await session.execute(select(LedgerEntry))).scalars().all()
+        if ensure_utc(entry.created_at) >= start
+    ]
+    orders = [
+        order
+        for order in (await session.execute(select(Order))).scalars().all()
+        if order.status != "pending_payment" and ensure_utc(order.created_at) >= start
+    ]
+
+    gross_by_day: dict[date, int] = {}
+    commission_by_day: dict[date, int] = {}
+    totals = {"sale": 0, "commission": 0, "refund": 0, "commission_reversal": 0}
+    currency = "EGP"
+    for entry in entries:
+        totals[entry.entry_type] = totals.get(entry.entry_type, 0) + entry.amount_cents
+        currency = entry.currency or currency
+        day = ensure_utc(entry.created_at).date()
+        if entry.entry_type == "sale":
+            gross_by_day[day] = gross_by_day.get(day, 0) + entry.amount_cents
+        elif entry.entry_type == "commission":
+            commission_by_day[day] = commission_by_day.get(day, 0) - entry.amount_cents
+
+    orders_by_day: dict[date, int] = {}
+    for order in orders:
+        day = ensure_utc(order.created_at).date()
+        orders_by_day[day] = orders_by_day.get(day, 0) + 1
+
+    series: list[ReportSeriesPoint] = []
+    cursor = start_date
+    while cursor <= end_date:
+        series.append(
+            ReportSeriesPoint(
+                date=cursor,
+                gross_cents=gross_by_day.get(cursor, 0),
+                commission_cents=commission_by_day.get(cursor, 0),
+                orders=orders_by_day.get(cursor, 0),
+            )
+        )
+        cursor += timedelta(days=1)
+
+    users_count = (await session.execute(select(func.count(User.id)))).scalar_one()
+    stores_count = (await session.execute(select(func.count(Store.id)))).scalar_one()
+    products_count = (
+        await session.execute(select(func.count(Product.id)).where(Product.status == "published"))
+    ).scalar_one()
+
+    commission_cents = -totals.get("commission", 0)
+    platform_revenue = commission_cents - totals.get("commission_reversal", 0)
+    return AdminReportOut(
+        days=days,
+        currency=currency,
+        orders_count=len(orders),
+        gross_sales_cents=totals.get("sale", 0),
+        commission_cents=commission_cents,
+        refunds_cents=-totals.get("refund", 0),
+        platform_revenue_cents=platform_revenue,
+        users_count=int(users_count),
+        stores_count=int(stores_count),
+        products_count=int(products_count),
+        series=series,
+    )
+
+
+class SecuritySummaryOut(BaseModel):
+    active_sessions: int
+    failed_logins_24h: int
+    privileged_accounts: int
+    privileged_mfa_enabled: int
+    recent_events: list[AuditOut]
+
+
+SECURITY_ACTIONS = (
+    "auth.login_failed",
+    "auth.login_blocked",
+    "auth.password_changed",
+    "auth.mfa_enabled",
+    "auth.session_revoked",
+    "admin.user_role_changed",
+)
+
+
+@router.get("/security", response_model=SecuritySummaryOut)
+async def security_summary(
+    auth: Annotated[AuthContext, Depends(require_capability(Capability.ADMIN_AUDIT_READ))],
+    session: DB,
+) -> SecuritySummaryOut:
+    now = utcnow()
+    sessions = (await session.execute(select(UserSession))).scalars().all()
+    active_sessions = sum(
+        1 for row in sessions if row.revoked_at is None and ensure_utc(row.expires_at) > now
+    )
+
+    events = (await session.execute(select(AuditEvent).order_by(AuditEvent.occurred_at.desc()))).scalars().all()
+    since = now - timedelta(hours=24)
+    failed_logins = sum(
+        1 for event in events if event.action == "auth.login_failed" and ensure_utc(event.occurred_at) >= since
+    )
+
+    privileged_roles = (Role.ADMIN.value, Role.SUPER_ADMIN.value, Role.SUPPORT.value)
+    all_users = (await session.execute(select(User))).scalars().all()
+    privileged = [user for user in all_users if user.role in privileged_roles]
+    recent = [event for event in events if event.action in SECURITY_ACTIONS][:25]
+
+    return SecuritySummaryOut(
+        active_sessions=active_sessions,
+        failed_logins_24h=failed_logins,
+        privileged_accounts=len(privileged),
+        privileged_mfa_enabled=sum(1 for user in privileged if user.mfa_enabled),
+        recent_events=[AuditOut.model_validate(event) for event in recent],
+    )
 
 
 @router.get("/audit", response_model=list[AuditOut])

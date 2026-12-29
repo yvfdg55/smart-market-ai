@@ -20,6 +20,7 @@ from app.modules.orders.models import Order, OrderItem, Suborder
 from app.modules.reviews.models import ProductReview
 
 router = APIRouter(prefix="/catalog/products/{product_id}/reviews", tags=["reviews"])
+mine_router = APIRouter(prefix="/reviews", tags=["reviews"])
 DB = Annotated[AsyncSession, Depends(get_db)]
 
 PURCHASED_STATUSES = ("paid", "shipped", "delivered", "partially_refunded")
@@ -124,3 +125,38 @@ async def create_review(
         comment=review.comment,
         created_at=review.created_at,
     )
+
+
+class MyReviewOut(BaseModel):
+    id: uuid.UUID
+    product_id: uuid.UUID
+    product_name_ar: str
+    product_name_en: str
+    rating: int
+    comment: str
+    created_at: datetime
+
+
+@mine_router.get("/mine", response_model=list[MyReviewOut])
+async def list_my_reviews(
+    auth: Annotated[AuthContext, Depends(require_capability(Capability.REVIEW_WRITE))],
+    session: DB,
+) -> list[MyReviewOut]:
+    rows = await session.execute(
+        select(ProductReview, Product)
+        .join(Product, Product.id == ProductReview.product_id)
+        .where(ProductReview.customer_id == auth.user.id)
+        .order_by(ProductReview.created_at.desc())
+    )
+    return [
+        MyReviewOut(
+            id=review.id,
+            product_id=review.product_id,
+            product_name_ar=product.name_ar,
+            product_name_en=product.name_en,
+            rating=review.rating,
+            comment=review.comment,
+            created_at=review.created_at,
+        )
+        for review, product in rows.all()
+    ]

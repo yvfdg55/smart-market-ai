@@ -213,6 +213,22 @@ async def list_store_suborders(
     return result
 
 
+@seller_router.get("/suborders/{suborder_id}", response_model=SuborderOut)
+async def get_store_suborder(
+    suborder_id: uuid.UUID,
+    auth: Annotated[AuthContext, Depends(require_capability(Capability.SELLER_ORDER_READ))],
+    session: DB,
+) -> SuborderOut:
+    store_id = _require_store(auth)
+    suborder = await session.get(Suborder, suborder_id)
+    if suborder is None or suborder.store_id != store_id:
+        raise ApiError(404, "not_found", "Suborder not found")
+    items = list((await session.execute(select(OrderItem).where(OrderItem.suborder_id == suborder.id))).scalars())
+    out = SuborderOut.model_validate(suborder)
+    out.items = [OrderItemOut.model_validate(item) for item in items]
+    return out
+
+
 @seller_router.patch("/suborders/{suborder_id}/ship", response_model=SuborderOut)
 async def ship_suborder(
     suborder_id: uuid.UUID,

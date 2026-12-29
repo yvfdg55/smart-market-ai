@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 import { decideReturnAction, shipSuborderAction } from "@/app/seller-actions";
 import { Badge, Button, Card, EmptyState, ErrorBanner, PageTitle, Table } from "@/components/common/ui";
 import { formatDate, formatMoney } from "@/lib/format";
@@ -37,7 +39,9 @@ export default async function SellerOrdersPage({ searchParams }: { searchParams:
             <Card key={suborder.id}>
               <div className="flex flex-wrap items-center gap-3 text-sm">
                 <Badge tone="brand">{t(locale, `status.${suborder.status}`)}</Badge>
-                <span className="text-muted">{suborder.id.slice(0, 8)}</span>
+                <Link href={`/seller/orders/${suborder.id}`} className="text-brand underline">
+                  {suborder.id.slice(0, 8)}
+                </Link>
                 <span>
                   {t(locale, "common.total")}: {formatMoney(suborder.total_cents, "EGP", locale)}
                 </span>
