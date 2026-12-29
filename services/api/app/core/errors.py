@@ -14,7 +14,7 @@ logger = logging.getLogger("smart_market.errors")
 
 _STATUS_CODES = {
     400: "bad_request",
-    401: "unauthorized",
+    401: "unauthenticated",
     403: "forbidden",
     404: "not_found",
     405: "method_not_allowed",
@@ -23,6 +23,17 @@ _STATUS_CODES = {
     429: "rate_limited",
     500: "internal_error",
 }
+
+
+class ApiError(Exception):
+    """An expected, client-facing failure with a stable machine code."""
+
+    def __init__(self, status_code: int, code: str, message: str, details: Any = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+        self.message = message
+        self.details = details
 
 
 def _request_id(request: Request) -> str | None:
@@ -34,11 +45,12 @@ def error_response(
     message: str,
     request: Request,
     details: Any = None,
+    code: str | None = None,
 ) -> JSONResponse:
     """Build the single error envelope used by every endpoint."""
     body: dict[str, Any] = {
         "error": {
-            "code": _STATUS_CODES.get(status_code, "error"),
+            "code": code or _STATUS_CODES.get(status_code, "error"),
             "message": message,
             "request_id": _request_id(request),
         }
@@ -50,6 +62,10 @@ def error_response(
 
 def register_exception_handlers(app: FastAPI) -> None:
     """Install handlers so no stack trace or internal detail reaches a client."""
+
+    @app.exception_handler(ApiError)
+    async def api_error_handler(request: Request, exc: ApiError) -> JSONResponse:
+        return error_response(exc.status_code, exc.message, request, details=exc.details, code=exc.code)
 
     @app.exception_handler(StarletteHTTPException)
     async def http_exception_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:

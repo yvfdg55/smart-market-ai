@@ -7,9 +7,12 @@ Every value comes from the environment (prefix ``SMA_``) or from a local
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+DEFAULT_DEV_SECRET = "dev-insecure-secret-change-me"
 
 
 class Settings(BaseSettings):
@@ -42,6 +45,23 @@ class Settings(BaseSettings):
     cors_origins: list[str] = Field(default_factory=list)
     request_id_header: str = "X-Request-ID"
 
+    # --- Authentication and sessions -------------------------------------
+    secret_key: str = DEFAULT_DEV_SECRET
+    session_cookie_name: str = "sma_session"
+    csrf_header_name: str = "X-CSRF-Token"
+    session_ttl_hours: int = 12
+    session_idle_timeout_minutes: int = 60
+    cookie_secure: bool | None = None  # None -> True in production
+    password_min_length: int = 10
+    login_rate_limit_attempts: int = 5
+    login_rate_limit_window_seconds: int = 300
+    mfa_issuer: str = "Smart Market AI"
+    mfa_challenge_ttl_seconds: int = 300
+
+    # --- Uploads ----------------------------------------------------------
+    media_root: Path = Path("/var/lib/smart-market/media")
+    upload_max_bytes: int = 5 * 1024 * 1024
+
     @field_validator("redis_url", "migration_database_url", mode="before")
     @classmethod
     def _empty_string_is_none(cls, value: object) -> object:
@@ -49,9 +69,21 @@ class Settings(BaseSettings):
             return None
         return value
 
+    @model_validator(mode="after")
+    def _production_requires_real_secret(self) -> Settings:
+        if self.is_production and self.secret_key == DEFAULT_DEV_SECRET:
+            raise ValueError("SMA_SECRET_KEY must be set to a private value in production")
+        return self
+
     @property
     def is_production(self) -> bool:
         return self.environment == "production"
+
+    @property
+    def secure_cookies(self) -> bool:
+        if self.cookie_secure is not None:
+            return self.cookie_secure
+        return self.is_production
 
 
 @lru_cache(maxsize=1)

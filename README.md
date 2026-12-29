@@ -2,7 +2,7 @@
 
 Multi-vendor marketplace with a fully local AI and ML stack. Self-hosted, offline after setup, no external services at run time.
 
-**الحالة: المرحلة 0 مكتملة — الأساس والبنية التحتية.** راجع `docs/SECURITY.md` وجدول المراحل في خطة البناء.
+**الحالة: المرحلتان 0 و1 مكتملتان — الأساس والبنية التحتية، ثم الهوية والصلاحيات والعزل.** راجع `docs/SECURITY.md`.
 
 ## Repository layout
 
@@ -82,6 +82,16 @@ uvicorn app.main:app --reload
 - [x] `docker-compose config` صالح + `nginx -t` ناجح + `pip-audit`: لا ثغرات معروفة
 - [ ] تشغيل `docker compose up` على جهاز فيه Docker (لم يتوفر daemon في بيئة التنفيذ)
 
+## Phase 1 acceptance
+
+- [x] تسجيل ودخول وخروج وجلسات بالخادم (كوكي HttpOnly + رمز CSRF لكل جلسة)
+- [x] Argon2id وكلمات مرور قوية، وحدّ محاولات الدخول (429)
+- [x] TOTP وMFA إلزامي لأدوار الإدارة والدعم (`mfa_required`)
+- [x] RBAC/ABAC بالأدوار الستة ومصفوفة قدرات واحدة للرفض الافتراضي
+- [x] سياق مستأجر من الجلسة + RLS على `stores` (متحقق على PostgreSQL)
+- [x] سجل تدقيق لأحداث الدخول والتغيير، ورفع ملفات آمن بفحص المحتوى
+- [x] 45 اختباراً ناجحاً، منها عزل الأدوار والجلسات ورفع الملفات
+
 ## Next phases
 
-المرحلة 1: الهوية والصلاحيات والعزل (Argon2id، جلسات، RBAC/ABAC، سياق مستأجر + RLS، تدقيق، تحديد معدل، رفع آمن) — انظر `docs/SECURITY.md` §10 وجدول الأقسام.
+المرحلة 2: نواة السوق — تصنيفات، منتجات وصور، مخزون، سلة، طلب متعدد البائعين، عمولات، شحن، إرجاع، عملات ولغتان، إشعارات.

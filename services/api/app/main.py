@@ -15,10 +15,14 @@ from app.core.config import Settings, get_settings
 from app.core.db import dispose_engine
 from app.core.errors import register_exception_handlers
 from app.core.middleware import MetricsMiddleware, RequestContextMiddleware
+from app.modules.admin.router import router as admin_router
 from app.modules.audit import models as _audit_models  # noqa: F401 - registers tables on Base.metadata
 from app.modules.health.router import api_router as health_api_router
 from app.modules.health.router import close_redis
 from app.modules.health.router import router as health_router
+from app.modules.identity.router import router as identity_router
+from app.modules.media.router import router as media_router
+from app.modules.stores.router import router as stores_router
 
 logger = logging.getLogger("smart_market")
 
@@ -64,6 +68,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(health_router)
     app.include_router(health_api_router, prefix=settings.api_prefix)
+    app.include_router(identity_router, prefix=settings.api_prefix)
+    app.include_router(stores_router, prefix=settings.api_prefix)
+    app.include_router(admin_router, prefix=settings.api_prefix)
+    app.include_router(media_router, prefix=settings.api_prefix)
 
     @app.get("/metrics", include_in_schema=False)
     async def metrics() -> Response:

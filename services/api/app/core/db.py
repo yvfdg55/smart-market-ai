@@ -61,6 +61,17 @@ async def get_session() -> AsyncIterator[AsyncSession]:
         yield session
 
 
+async def get_db() -> AsyncIterator[AsyncSession]:
+    """Request-scoped session that commits on success and rolls back on error."""
+    async with get_sessionmaker()() as session:
+        try:
+            yield session
+            await session.commit()
+        except Exception:
+            await session.rollback()
+            raise
+
+
 async def check_database() -> bool:
     """Cheap liveness probe for the readiness endpoint."""
     try:
