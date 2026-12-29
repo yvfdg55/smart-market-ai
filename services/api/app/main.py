@@ -15,6 +15,7 @@ from app.core.config import Settings, get_settings
 from app.core.db import dispose_engine
 from app.core.errors import register_exception_handlers
 from app.core.middleware import MetricsMiddleware, RequestContextMiddleware
+from app.modules.addresses.router import router as addresses_router
 from app.modules.admin.router import router as admin_router
 from app.modules.audit import models as _audit_models  # noqa: F401 - registers tables on Base.metadata
 from app.modules.cart.router import router as cart_router
@@ -26,10 +27,12 @@ from app.modules.health.router import router as health_router
 from app.modules.identity.router import router as identity_router
 from app.modules.media.router import router as media_router
 from app.modules.notifications.router import router as notifications_router
-from app.modules.tickets.router import router as tickets_router
 from app.modules.orders.router import customer_router as orders_customer_router
 from app.modules.orders.router import seller_router as orders_seller_router
+from app.modules.reviews.router import router as reviews_router
 from app.modules.stores.router import router as stores_router
+from app.modules.tickets.router import router as tickets_router
+from app.modules.wishlist.router import router as wishlist_router
 
 logger = logging.getLogger("smart_market")
 
@@ -86,6 +89,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(orders_seller_router, prefix=settings.api_prefix)
     app.include_router(notifications_router, prefix=settings.api_prefix)
     app.include_router(tickets_router, prefix=settings.api_prefix)
+    app.include_router(wishlist_router, prefix=settings.api_prefix)
+    app.include_router(reviews_router, prefix=settings.api_prefix)
+    app.include_router(addresses_router, prefix=settings.api_prefix)
 
     @app.get("/metrics", include_in_schema=False)
     async def metrics() -> Response:

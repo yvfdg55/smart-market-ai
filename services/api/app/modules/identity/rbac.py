@@ -43,6 +43,9 @@ class Capability(StrEnum):
     ADMIN_CATEGORY_MANAGE = "admin.category.manage"
 
     SUPPORT_TICKET_READ = "support.ticket.read"
+    WISHLIST_MANAGE = "wishlist.manage"
+    REVIEW_WRITE = "review.write"
+    ADDRESS_MANAGE = "address.manage"
     SUPPORT_TICKET_CREATE = "support.ticket.create"
     SUPPORT_TICKET_MANAGE = "support.ticket.manage"
 
@@ -86,6 +89,9 @@ ROLE_CAPABILITIES: dict[Role, frozenset[Capability]] = {
             Capability.ORDER_RETURN_REQUEST,
             Capability.SUPPORT_TICKET_CREATE,
             Capability.SUPPORT_TICKET_READ,
+            Capability.WISHLIST_MANAGE,
+            Capability.REVIEW_WRITE,
+            Capability.ADDRESS_MANAGE,
         }
     ),
     Role.SUPPORT: frozenset(

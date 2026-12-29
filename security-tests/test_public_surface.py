@@ -25,6 +25,8 @@ PUBLIC_ALLOWLIST = {
     "/api/v1/catalog/products/{product_id}",
     # Optional auth: anonymous callers only reach images of published products.
     "/api/v1/media/{media_id}",
+    # Reading reviews is public; writing one is not (covered by test_customer_features).
+    "/api/v1/catalog/products/{product_id}/reviews",
 }
 
 _ANY_UUID = "00000000-0000-0000-0000-000000000000"

@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 from alembic import context
 from app.core.config import get_settings
 from app.core.db import Base
+from app.modules.addresses import models as _addresses_models  # noqa: F401
 from app.modules.audit import models as _audit_models  # noqa: F401 - import registers tables
 from app.modules.cart import models as _cart_models  # noqa: F401
 from app.modules.catalog import models as _catalog_models  # noqa: F401
@@ -24,8 +25,10 @@ from app.modules.identity import models as _identity_models  # noqa: F401
 from app.modules.media import models as _media_models  # noqa: F401
 from app.modules.notifications import models as _notifications_models  # noqa: F401
 from app.modules.orders import models as _orders_models  # noqa: F401
-from app.modules.tickets import models as _tickets_models  # noqa: F401
+from app.modules.reviews import models as _reviews_models  # noqa: F401
 from app.modules.stores import models as _stores_models  # noqa: F401
+from app.modules.tickets import models as _tickets_models  # noqa: F401
+from app.modules.wishlist import models as _wishlist_models  # noqa: F401
 
 config = context.config
 

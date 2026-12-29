@@ -220,3 +220,29 @@ export interface TicketMessageItem {
 export interface TicketDetail extends Ticket {
   messages: TicketMessageItem[];
 }
+
+export interface ReviewItem {
+  id: string;
+  author: string;
+  rating: number;
+  comment: string;
+  created_at: string;
+}
+
+export interface ReviewList {
+  items: ReviewItem[];
+  average: number;
+  count: number;
+}
+
+export interface AddressItem {
+  id: string;
+  label: string;
+  name: string;
+  phone: string;
+  line1: string;
+  city: string;
+  country: string;
+  is_default: boolean;
+  created_at: string;
+}

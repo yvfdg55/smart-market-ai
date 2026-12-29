@@ -2,13 +2,14 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { addToCartAction } from "@/app/cart-actions";
-import { Badge, Button, Card, ErrorBanner, Field, PageTitle } from "@/components/common/ui";
+import { addWishlistAction, createReviewAction } from "@/app/customer-actions";
+import { Badge, Button, Card, EmptyState, ErrorBanner, Field, PageTitle } from "@/components/common/ui";
 import { ApiError, apiFetch } from "@/lib/api";
-import { formatMoney } from "@/lib/format";
+import { formatDate, formatMoney } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { getLocale } from "@/lib/server-locale";
 import { getSession } from "@/lib/session";
-import type { Product } from "@/lib/types";
+import type { Product, ReviewList } from "@/lib/types";
 
 interface Params {
   id: string;
@@ -38,6 +39,7 @@ export default async function ProductDetailPage({
   }
 
   const session = await getSession();
+  const reviews = await apiFetch<ReviewList>(`/api/v1/catalog/products/${id}/reviews`);
   const name = locale === "ar" ? product.name_ar : product.name_en;
   const description = locale === "ar" ? product.description_ar : product.description_en;
 
@@ -79,6 +81,14 @@ export default async function ProductDetailPage({
             <Badge tone="danger">{t(locale, "catalog.outOfStock")}</Badge>
           )}
           {description ? <p className="text-muted">{description}</p> : null}
+          {session ? (
+            <form action={addWishlistAction}>
+              <input type="hidden" name="product_id" value={product.id} />
+              <Button type="submit" variant="ghost">
+                {t(locale, "wishlist.add")}
+              </Button>
+            </form>
+          ) : null}
 
           {query.error ? <ErrorBanner>{t(locale, "common.error")}</ErrorBanner> : null}
 
@@ -123,6 +133,67 @@ export default async function ProductDetailPage({
           )}
         </div>
       </div>
+
+      <section className="flex flex-col gap-3">
+        <h2 className="text-lg font-semibold">
+          {t(locale, "reviews.title")} — {t(locale, "reviews.average")}: {reviews.average} ({reviews.count})
+        </h2>
+        {reviews.items.length === 0 ? (
+          <EmptyState>{t(locale, "reviews.none")}</EmptyState>
+        ) : (
+          <ul className="flex flex-col gap-2">
+            {reviews.items.map((review) => (
+              <li key={review.id}>
+                <Card>
+                  <div className="flex flex-wrap items-center gap-2 text-sm">
+                    <strong>{review.author}</strong>
+                    <span className="text-accent">{"★".repeat(review.rating)}</span>
+                    <span className="text-xs text-muted">{formatDate(review.created_at, locale)}</span>
+                  </div>
+                  {review.comment ? <p className="mt-1 text-sm">{review.comment}</p> : null}
+                </Card>
+              </li>
+            ))}
+          </ul>
+        )}
+        {session ? (
+          <Card className="max-w-lg">
+            <form action={createReviewAction} className="flex flex-col gap-2">
+              <input type="hidden" name="product_id" value={product.id} />
+              <h3 className="font-semibold">{t(locale, "reviews.write")}</h3>
+              <div className="flex flex-col gap-1">
+                <label htmlFor="review-rating" className="text-sm font-medium">
+                  {t(locale, "reviews.rating")}
+                </label>
+                <select
+                  id="review-rating"
+                  name="rating"
+                  defaultValue="5"
+                  className="rounded-lg border border-line bg-canvas px-3 py-2 text-sm"
+                >
+                  {[5, 4, 3, 2, 1].map((value) => (
+                    <option key={value} value={value}>
+                      {value}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex flex-col gap-1">
+                <label htmlFor="review-comment" className="text-sm font-medium">
+                  {t(locale, "reviews.comment")}
+                </label>
+                <textarea
+                  id="review-comment"
+                  name="comment"
+                  rows={3}
+                  className="rounded-lg border border-line bg-canvas px-3 py-2 text-sm"
+                />
+              </div>
+              <Button type="submit">{t(locale, "reviews.submit")}</Button>
+            </form>
+          </Card>
+        ) : null}
+      </section>
     </div>
   );
 }
