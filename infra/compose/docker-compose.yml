@@ -1,0 +1,160 @@
+name: smart-market-ai
+
+# Every service is reachable only where it needs to be:
+#   edge        — local browser traffic (nginx, grafana, api)
+#   data        — internal, no route to the host (db, cache, api, migrate)
+#   monitoring  — internal (prometheus, grafana, api)
+# Nothing publishes a database or cache port.
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_SUPERUSER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?set POSTGRES_SUPERUSER_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-smart_market}
+      MIGRATOR_PASSWORD: ${MIGRATOR_PASSWORD:?set MIGRATOR_PASSWORD in .env}
+      APP_PASSWORD: ${APP_PASSWORD:?set APP_PASSWORD in .env}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    security_opt:
+      - no-new-privileges:true
+    networks: [data]
+
+  cache:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    security_opt:
+      - no-new-privileges:true
+    networks: [data]
+
+  migrate:
+    build:
+      context: ../../services/api
+      dockerfile: Dockerfile
+      target: runtime
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      SMA_ENVIRONMENT: ${SMA_ENVIRONMENT:-production}
+      SMA_DATABASE_URL: postgresql+asyncpg://smart_market_migrator:${MIGRATOR_PASSWORD}@db:5432/${POSTGRES_DB:-smart_market}
+      SMA_MIGRATION_DATABASE_URL: postgresql+asyncpg://smart_market_migrator:${MIGRATOR_PASSWORD}@db:5432/${POSTGRES_DB:-smart_market}
+    depends_on:
+      db:
+        condition: service_healthy
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    networks: [data]
+
+  api:
+    build:
+      context: ../../services/api
+      dockerfile: Dockerfile
+      target: runtime
+    restart: unless-stopped
+    environment:
+      SMA_ENVIRONMENT: ${SMA_ENVIRONMENT:-production}
+      SMA_DATABASE_URL: postgresql+asyncpg://smart_market_app:${APP_PASSWORD}@db:5432/${POSTGRES_DB:-smart_market}
+      SMA_REDIS_URL: redis://cache:6379/0
+      SMA_ALLOWED_HOSTS: '["localhost", "127.0.0.1"]'
+    depends_on:
+      db:
+        condition: service_healthy
+      cache:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status==200 else 1)"
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    networks: [edge, data, monitoring]
+
+  gateway:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    user: "101:101"
+    read_only: true
+    tmpfs: [/var/cache/nginx, /var/run]
+    volumes:
+      - ../nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    security_opt: ["no-new-privileges:true"]
+    networks: [edge]
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+    volumes:
+      - ../prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prom_data:/prometheus
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    networks: [monitoring]
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    volumes:
+      - ../grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on: [prometheus]
+    security_opt: ["no-new-privileges:true"]
+    networks: [monitoring, edge]
+
+volumes:
+  db_data:
+  prom_data:
+  grafana_data:
+
+networks:
+  edge:
+    driver: bridge
+  data:
+    driver: bridge
+    internal: true
+  monitoring:
+    driver: bridge
+    internal: true

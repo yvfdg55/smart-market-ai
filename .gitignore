@@ -1,0 +1,29 @@
+# Secrets and local configuration — never committed
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.token
+*.secrets
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+
+# Node / Next.js (apps/web, phase 3)
+node_modules/
+.next/
+out/
+
+# Model weights and training artefacts stay on disk, never in git
+models/
+*.onnx
+*.pt
+*.safetensors

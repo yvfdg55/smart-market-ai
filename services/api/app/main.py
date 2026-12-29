@@ -1,0 +1,76 @@
+"""Smart Market API application factory."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Response
+from fastapi.middleware.cors import CORSMiddleware
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from app.core.config import Settings, get_settings
+from app.core.db import dispose_engine
+from app.core.errors import register_exception_handlers
+from app.core.middleware import MetricsMiddleware, RequestContextMiddleware
+from app.modules.audit import models as _audit_models  # noqa: F401 - registers tables on Base.metadata
+from app.modules.health.router import api_router as health_api_router
+from app.modules.health.router import close_redis
+from app.modules.health.router import router as health_router
+
+logger = logging.getLogger("smart_market")
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    yield
+    await close_redis()
+    await dispose_engine()
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    """Build the FastAPI application for the given settings."""
+    settings = settings or get_settings()
+    docs_enabled = not settings.is_production
+
+    app = FastAPI(
+        title=settings.app_name,
+        version=settings.version,
+        debug=False,
+        docs_url="/docs" if docs_enabled else None,
+        redoc_url=None,
+        openapi_url="/openapi.json" if docs_enabled else None,
+        lifespan=lifespan,
+    )
+    register_exception_handlers(app)
+
+    allowed_hosts = list(settings.allowed_hosts)
+    if settings.environment == "test":
+        allowed_hosts.append("testserver")
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
+    app.add_middleware(RequestContextMiddleware, request_id_header=settings.request_id_header)
+    app.add_middleware(MetricsMiddleware)
+
+    if settings.cors_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=settings.cors_origins,
+            allow_credentials=True,
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+            allow_headers=["Content-Type", "X-CSRF-Token", "X-Request-ID"],
+        )
+
+    app.include_router(health_router)
+    app.include_router(health_api_router, prefix=settings.api_prefix)
+
+    @app.get("/metrics", include_in_schema=False)
+    async def metrics() -> Response:
+        # Scraped internally by Prometheus only; never proxied by nginx.
+        return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+    return app
+
+
+app = create_app()
