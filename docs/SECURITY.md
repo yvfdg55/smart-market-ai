@@ -146,8 +146,8 @@ grafana ── query ──> prometheus                    [شبكة monitoring 
 
 ## 12. نتائج الاختبارات (آخر تشغيل: 2026-12-29)
 
-- `pytest` من جذر المستودع: **58 اختباراً ناجحاً** (13 للمرحلة 0، 32 للمرحلة 1، 10 للمرحلة 2، 2 للتذاكر: عزل التيكيت بين العملاء، وعدم ظهور الملاحظات الداخلية للعميل)، واختبارا RLS يعملان عند ضبط `SMA_TEST_POSTGRES_URL` و`SMA_TEST_POSTGRES_MIGRATOR_URL` وإلا يُتخطيان.
-- `apps/web`: `next build` نجح لـ 21 مساراً، و7 اختبارات vitest ناجحة، و`npm audit` بلا ثغرات، وفحص حقيقي عبر HTTP: صفحات المشتري والبائع والإدارة تستجيب 200 بجلسة الدور الصحيح، والمجهول يُحوَّل إلى `/login`.
+- `pytest` من جذر المستودع: **62 اختباراً ناجحاً + 2 متخطيان** (اختبارا RLS يعملان عند ضبط `SMA_TEST_POSTGRES_URL` و`SMA_TEST_POSTGRES_MIGRATOR_URL` وإلا يُتخطيان)، منها 4 جديدة: تعديل الملف الشخصي يخص صاحبه فقط ويرفض CSRF والتحقق، عزل أسئلة العملاء بين المتاجر (بائع متجر آخر يحصل على 404، والإجابة مرة واحدة، والقراءة العامة للإجابات فقط)، تحليلات البائع محصورة بمتجره، واستردادات الإدارة تتطلب MFA وترفض غير المصرّح.
+- `apps/web`: `next build` نجح لـ 34 مساراً، و7 اختبارات vitest ناجحة، و`npm audit` بلا ثغرات، وفحص حقيقي عبر HTTP: `/customer/profile` و`/customer/settings` وصفحة المنتج بقسم الأسئلة و`/seller/analytics` و`/seller/questions` و`/seller/store` و`/admin/refunds` تستجيب 200 بجلسة الدور الصحيح، والمجهول يُحوَّل إلى `/login`.
 - تشغيل اختباري بقاعدة PostgreSQL 16 + pgvector محلياً:
   - `alembic upgrade head` نجح (`0001_baseline`)، وامتداد `vector` مفعَّل.
   - `smart_market_app` أدرج وقرأ في `audit_events`، وفشل في `CREATE TABLE` (كما هو مطلوب).
@@ -157,7 +157,8 @@ grafana ── query ──> prometheus                    [شبكة monitoring 
 - `docker-compose config --quiet` نجح على ملف Compose كاملاً (تحقق من المخطط والمتغيرات، بلا حاجة لـ daemon).
 - `pip-audit -r services/api/requirements.txt`: **لا ثغرات معروفة**.
 - المرحلة 1 على PostgreSQL 16 المحلي: `alembic upgrade head` إلى `0002_identity_tenancy` نجح؛ اختبارات RLS الأربعة نجحت (عزل المتاجر، رفض الإدخال المزوَّر، الإدارة ترى الجميع، بلا سياق = صفر صفوف)؛ تجربة كاملة عبر HTTP حقيقية (تسجيل → دخول → إنشاء متجر → `/me` → جلسات → خروج) على قاعدة PostgreSQL نجحت، ورفض الخروج بلا رمز CSRF (403) سليم.
-- Docker (daemon) غير متاح داخل بيئة التطوير هذه، فلم يُنفَّذ `docker compose up`؛ تم التحقق من مخطط Compose، وإعداد nginx، وترحيلات PostgreSQL، وتشغيل الـ API فعلياً ضد Postgres وRedis محليين. يبقى بند واحد لإغلاق نهائي: `docker compose up -d --build` على جهاز فيه Docker.
+- الترحيل `0006_profile_questions` (الهاتف للعميل + جدول `product_questions`) طُبّق على PostgreSQL 16 المحلي: `alembic upgrade head` ثم `downgrade -1` ثم `upgrade head` و`alembic check` بلا فروق عن النماذج.
+- Docker: ثُبّت 29.1.3 في بيئة التطوير و`dockerd` يقلع بـ `--bridge=none --iptables=false` ويسحب الصور، لكن تشغيل الحاويات مرفوض من البيئة (`setns` على `/proc/<pid>/ns/net` ممنوع، لا `/dev/net/tun`، لا `NET_ADMIN`)، لذلك لم يُنفَّذ `docker compose up`؛ تم التحقق من `docker-compose config` و`nginx -t` وترحيلات PostgreSQL وتشغيل الـ API فعلياً ضد Postgres محلي. يبقى بند واحد لإغلاق نهائي: `docker compose up -d --build` على جهاز فيه Docker.
 
 ## 13. أمان الواجهة الأمامية (apps/web)
 
@@ -176,6 +177,7 @@ grafana ── query ──> prometheus                    [شبكة monitoring 
 | 2026-12-29 | 0 | الهيكل الأساسي: رؤوس الأمان، حزم الأخطاء، allowlist للمسارات، فصل حسابات قاعدة البيانات، تحديث نطاقي مع أول migration |
 | 2026-12-29 | 1 | الهوية والعزل: Argon2id، جلسات خادم بكوكي HttpOnly + CSRF، تدوير وإبطال، حدّ محاولات، TOTP للحسابات الإدارية، RBAC/ABAC بالأدوار الستة، RLS على `stores`، تدقيق، رفع آمن بفحص المحتوى، اختبارات عزل |
 | 2026-12-29 | 2 | نواة السوق: تصنيفات ومنتجات ومتغيرات وصور، سلة، طلب متعدد البائعين (suborders لكل متجر)، عمولات ودفتر قيود، دفع بمزوّد محلي محاكٍ عبر بروتوكول قابل للاستبدال، شحن وتسليم، إرجاع واسترداد مع إعادة المخزون، إشعارات محلية، عملات ولغتان |
+| 2026-12-29 | 3 (4) | الملف الشخصي وإعدادات الحساب (الاسم والهاتف، تغيير كلمة المرور، الجلسات)، أسئلة العملاء وإجابات البائع (`product_questions` في ترحيل `0006_profile_questions`، صلاحيتا `question.ask`/`question.answer`)، تحليلات البائع (`GET /seller/analytics`)، استردادات الإدارة (`GET /admin/refunds`) وصفحاتها |
 | 2026-12-29 | 3 (3) | المفضلة والعناوين والتقييمات: `wishlist_items` و`product_reviews` و`addresses` (ترحيل `0005_customer_features`)، صلاحيات `wishlist.manage` و`review.write` و`address.manage`، قراءة التقييمات عامة وكتابتها مشروطة بشراء غير مسترد، وعزل كل عميل عن غيره |
 | 2026-12-29 | 3 (2) | وحدة التذاكر (دعم العميل: إنشاء، قراءة، رد؛ الدعم: قراءة الكل، ملاحظات داخلية، تصعيد/إغلاق/تعيين) + لوحة `/support` وصفحة دعم العميل + صلاحيات `support.ticket.*` + الترحيل `0004_support_tickets` |
 | 2026-12-29 | 3 | الواجهات (الجزء الأول): تطبيق Next.js واحد بأربع مجموعات مسارات، نظام تصميم برموز، ar/en مع RTL/LTR، عميل API خادمي وآمن، تسجيل ودخول بـ MFA، واجهة المشتري، لوحة البائع، لوحة الإدارة، خدمة `web` في Compose وnginx، إتاحة صور المنتجات المنشورة |

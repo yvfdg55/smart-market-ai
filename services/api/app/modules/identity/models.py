@@ -19,6 +19,7 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(320), nullable=False, unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     full_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    phone: Mapped[str | None] = mapped_column(String(32))
     role: Mapped[str] = mapped_column(String(32), nullable=False, default="CUSTOMER")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     mfa_secret: Mapped[str | None] = mapped_column(String(64))

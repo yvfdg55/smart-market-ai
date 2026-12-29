@@ -27,6 +27,7 @@ from app.modules.identity.schemas import (
     MfaEnrollResponse,
     MfaLoginRequest,
     PasswordChangedResponse,
+    ProfileUpdate,
     RegisterRequest,
     SessionOut,
     StatusResponse,
@@ -193,6 +194,29 @@ async def me(auth: AuthDep) -> MeResponse:
         store_id=auth.store_id,
         csrf_token=auth.session.csrf_token,
     )
+
+
+@router.patch("/me", response_model=UserOut)
+async def update_profile(payload: ProfileUpdate, auth: AuthDep, session: DB) -> User:
+    changed: dict[str, str | None] = {}
+    if payload.full_name is not None and payload.full_name != auth.user.full_name:
+        auth.user.full_name = payload.full_name
+        changed["full_name"] = payload.full_name
+    if "phone" in payload.model_fields_set and payload.phone != auth.user.phone:
+        auth.user.phone = payload.phone
+        changed["phone"] = payload.phone
+    if changed:
+        await session.flush()
+        await record_audit(
+            session,
+            action="user.profile_updated",
+            actor_id=auth.user.id,
+            actor_role=auth.user.role,
+            resource_type="user",
+            resource_id=auth.user.id,
+            details=changed,
+        )
+    return auth.user
 
 
 @router.get("/sessions", response_model=list[SessionOut])

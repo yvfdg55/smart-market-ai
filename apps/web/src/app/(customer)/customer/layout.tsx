@@ -46,6 +46,12 @@ export default async function CustomerLayout({ children }: { children: ReactNode
                 <Link href="/customer/support" className="hover:underline">
                   {t(locale, "nav.support")}
                 </Link>
+                <Link href="/customer/profile" className="hover:underline">
+                  {t(locale, "nav.profile")}
+                </Link>
+                <Link href="/customer/settings" className="hover:underline">
+                  {t(locale, "nav.settings")}
+                </Link>
               </>
             ) : null}
             {me?.capabilities.includes("seller.store.read") ? (

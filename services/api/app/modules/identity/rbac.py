@@ -45,6 +45,8 @@ class Capability(StrEnum):
     SUPPORT_TICKET_READ = "support.ticket.read"
     WISHLIST_MANAGE = "wishlist.manage"
     REVIEW_WRITE = "review.write"
+    QUESTION_ASK = "question.ask"
+    QUESTION_ANSWER = "question.answer"
     ADDRESS_MANAGE = "address.manage"
     SUPPORT_TICKET_CREATE = "support.ticket.create"
     SUPPORT_TICKET_MANAGE = "support.ticket.manage"
@@ -78,6 +80,7 @@ ROLE_CAPABILITIES: dict[Role, frozenset[Capability]] = {
             Capability.SELLER_RETURN_MANAGE,
             Capability.SUPPORT_TICKET_CREATE,
             Capability.SUPPORT_TICKET_READ,
+            Capability.QUESTION_ANSWER,
         }
     ),
     Role.CUSTOMER: frozenset(
@@ -91,6 +94,7 @@ ROLE_CAPABILITIES: dict[Role, frozenset[Capability]] = {
             Capability.SUPPORT_TICKET_READ,
             Capability.WISHLIST_MANAGE,
             Capability.REVIEW_WRITE,
+            Capability.QUESTION_ASK,
             Capability.ADDRESS_MANAGE,
         }
     ),

@@ -23,7 +23,7 @@ from app.modules.catalog.models import Category
 from app.modules.identity.deps import AuthContext, require_capability
 from app.modules.identity.models import User
 from app.modules.identity.rbac import Capability, Role
-from app.modules.orders.models import LedgerEntry, Order
+from app.modules.orders.models import LedgerEntry, Order, ReturnRequest
 from app.modules.stores.models import Store
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -226,6 +226,31 @@ async def list_commissions(
         .where(LedgerEntry.entry_type.in_(["commission", "commission_reversal"]))
         .order_by(LedgerEntry.created_at.desc())
         .limit(limit)
+    )
+    return list(result.scalars().all())
+
+
+class RefundAdminOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    order_id: uuid.UUID
+    store_id: uuid.UUID
+    customer_id: uuid.UUID
+    reason: str
+    status: str
+    created_at: datetime
+    decided_at: datetime | None
+
+
+@router.get("/refunds", response_model=list[RefundAdminOut])
+async def list_refunds(
+    auth: Annotated[AuthContext, Depends(require_capability(Capability.ADMIN_ORDER_READ))],
+    session: DB,
+    limit: int = Query(default=100, ge=1, le=200),
+) -> list[ReturnRequest]:
+    result = await session.execute(
+        select(ReturnRequest).order_by(ReturnRequest.created_at.desc()).limit(limit)
     )
     return list(result.scalars().all())
 

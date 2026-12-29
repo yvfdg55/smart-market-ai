@@ -6,6 +6,17 @@ export interface User {
   full_name: string;
   role: Role;
   mfa_enabled: boolean;
+  phone?: string | null;
+}
+
+export interface SessionInfo {
+  id: string;
+  created_at: string;
+  last_seen_at: string;
+  expires_at: string;
+  ip_address: string | null;
+  user_agent: string | null;
+  current: boolean;
 }
 
 export interface Me {
@@ -245,4 +256,61 @@ export interface AddressItem {
   country: string;
   is_default: boolean;
   created_at: string;
+}
+
+export interface QuestionAnswer {
+  body: string;
+  answered_at: string;
+}
+
+export interface ProductQuestion {
+  id: string;
+  product_id: string;
+  body: string;
+  author: string;
+  answer: QuestionAnswer | null;
+  created_at: string;
+}
+
+export interface SellerQuestion extends ProductQuestion {
+  product_name_ar: string;
+  product_name_en: string;
+}
+
+export interface AnalyticsPoint {
+  date: string;
+  gross_cents: number;
+  orders: number;
+}
+
+export interface TopProduct {
+  product_id: string | null;
+  name_ar: string;
+  name_en: string;
+  quantity: number;
+  revenue_cents: number;
+}
+
+export interface SellerAnalytics {
+  days: number;
+  currency: string;
+  orders_count: number;
+  gross_sales_cents: number;
+  commission_cents: number;
+  refunds_cents: number;
+  commission_reversal_cents: number;
+  net_revenue_cents: number;
+  series: AnalyticsPoint[];
+  top_products: TopProduct[];
+}
+
+export interface AdminRefund {
+  id: string;
+  order_id: string;
+  store_id: string;
+  customer_id: string;
+  reason: string;
+  status: string;
+  created_at: string;
+  decided_at: string | null;
 }

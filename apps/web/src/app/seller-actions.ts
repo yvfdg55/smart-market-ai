@@ -71,3 +71,32 @@ export async function decideReturnAction(formData: FormData): Promise<void> {
   }
   revalidatePath("/seller/orders");
 }
+
+
+export async function updateStoreAction(formData: FormData): Promise<void> {
+  const body = {
+    name: String(formData.get("name") ?? "").trim(),
+    description: String(formData.get("description") ?? "").trim(),
+  };
+  try {
+    await authedFetch("/api/v1/seller/store", { method: "PATCH", body });
+  } catch {
+    redirect("/seller/store?error=1");
+  }
+  revalidatePath("/seller/store");
+  redirect("/seller/store?saved=1");
+}
+
+export async function answerQuestionAction(formData: FormData): Promise<void> {
+  const questionId = String(formData.get("question_id") ?? "");
+  const body = String(formData.get("body") ?? "").trim();
+  try {
+    await authedFetch(`/api/v1/seller/questions/${questionId}/answer`, {
+      method: "POST",
+      body: { body },
+    });
+  } catch {
+    redirect("/seller/questions?error=1");
+  }
+  revalidatePath("/seller/questions");
+}

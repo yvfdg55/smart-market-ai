@@ -51,6 +51,33 @@ class MfaActivateRequest(BaseModel):
     code: str = Field(min_length=6, max_length=10)
 
 
+class ProfileUpdate(BaseModel):
+    full_name: str | None = Field(default=None, min_length=2, max_length=200)
+    phone: str | None = Field(default=None, max_length=32)
+
+    @field_validator("full_name")
+    @classmethod
+    def _clean_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = " ".join(value.split())
+        if len(cleaned) < 2:
+            raise ValueError("full name is too short")
+        return cleaned
+
+    @field_validator("phone")
+    @classmethod
+    def _clean_phone(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        if not re.fullmatch(r"\+?[0-9][0-9 -]{4,30}", cleaned):
+            raise ValueError("invalid phone number")
+        return cleaned
+
+
 class UserOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -59,6 +86,7 @@ class UserOut(BaseModel):
     full_name: str
     role: str
     mfa_enabled: bool
+    phone: str | None = None
 
 
 class AuthResponse(BaseModel):

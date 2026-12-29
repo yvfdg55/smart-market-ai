@@ -27,3 +27,6 @@ models/
 *.onnx
 *.pt
 *.safetensors
+
+# TypeScript build info
+*.tsbuildinfo

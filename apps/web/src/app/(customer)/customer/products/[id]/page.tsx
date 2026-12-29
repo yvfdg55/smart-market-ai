@@ -2,14 +2,14 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { addToCartAction } from "@/app/cart-actions";
-import { addWishlistAction, createReviewAction } from "@/app/customer-actions";
+import { addWishlistAction, askQuestionAction, createReviewAction } from "@/app/customer-actions";
 import { Badge, Button, Card, EmptyState, ErrorBanner, Field, PageTitle } from "@/components/common/ui";
 import { ApiError, apiFetch } from "@/lib/api";
 import { formatDate, formatMoney } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { getLocale } from "@/lib/server-locale";
 import { getSession } from "@/lib/session";
-import type { Product, ReviewList } from "@/lib/types";
+import type { Product, ProductQuestion, ReviewList } from "@/lib/types";
 
 interface Params {
   id: string;
@@ -40,6 +40,7 @@ export default async function ProductDetailPage({
 
   const session = await getSession();
   const reviews = await apiFetch<ReviewList>(`/api/v1/catalog/products/${id}/reviews`);
+  const questions = await apiFetch<ProductQuestion[]>(`/api/v1/catalog/products/${id}/questions`);
   const name = locale === "ar" ? product.name_ar : product.name_en;
   const description = locale === "ar" ? product.description_ar : product.description_en;
 
@@ -90,7 +91,7 @@ export default async function ProductDetailPage({
             </form>
           ) : null}
 
-          {query.error ? <ErrorBanner>{t(locale, "common.error")}</ErrorBanner> : null}
+          {query.error && query.error !== "question_pending" ? <ErrorBanner>{t(locale, "common.error")}</ErrorBanner> : null}
 
           {session ? (
             <Card>
@@ -190,6 +191,60 @@ export default async function ProductDetailPage({
                 />
               </div>
               <Button type="submit">{t(locale, "reviews.submit")}</Button>
+            </form>
+          </Card>
+        ) : null}
+      </section>
+
+      <section className="flex flex-col gap-3">
+        <h2 className="text-lg font-semibold">{t(locale, "questions.title")}</h2>
+        {query.error === "question_pending" ? (
+          <p role="status" className="rounded-lg border border-accent/40 bg-accent/10 p-3 text-sm text-accent">
+            {t(locale, "questions.pending")}
+          </p>
+        ) : null}
+        {questions.length === 0 ? (
+          <EmptyState>{t(locale, "questions.empty")}</EmptyState>
+        ) : (
+          <ul className="flex flex-col gap-2">
+            {questions.map((question) => (
+              <li key={question.id}>
+                <Card>
+                  <div className="flex flex-wrap items-center gap-2 text-sm">
+                    <strong>{question.body}</strong>
+                  </div>
+                  <p className="mt-1 text-xs text-muted">
+                    {question.author} — {formatDate(question.created_at, locale)}
+                  </p>
+                  {question.answer ? (
+                    <p className="mt-2 rounded-lg border border-line bg-canvas p-2 text-sm">
+                      <span className="text-muted">{t(locale, "questions.answer")}: </span>
+                      {question.answer.body}
+                    </p>
+                  ) : null}
+                </Card>
+              </li>
+            ))}
+          </ul>
+        )}
+        {session ? (
+          <Card className="max-w-lg">
+            <form action={askQuestionAction} className="flex flex-col gap-2">
+              <input type="hidden" name="product_id" value={product.id} />
+              <label htmlFor="question-body" className="font-semibold">
+                {t(locale, "questions.ask")}
+              </label>
+              <textarea
+                id="question-body"
+                name="body"
+                rows={2}
+                required
+                minLength={5}
+                maxLength={1000}
+                placeholder={t(locale, "questions.placeholder")}
+                className="rounded-lg border border-line bg-canvas px-3 py-2 text-sm"
+              />
+              <Button type="submit">{t(locale, "questions.submit")}</Button>
             </form>
           </Card>
         ) : null}
