@@ -256,5 +256,22 @@
   "ledger.sale": "بيع",
   "ledger.commission": "عمولة",
   "ledger.refund": "استرداد",
-  "ledger.commission_reversal": "عكس عمولة"
+  "ledger.commission_reversal": "عكس عمولة",
+  "admin.products": "مراجعة المنتجات",
+  "admin.settings": "إعدادات النظام",
+  "admin.productName": "المنتج",
+  "admin.publishProduct": "نشر",
+  "admin.archiveProduct": "أرشفة",
+  "admin.noProducts": "لا توجد منتجات",
+  "admin.filterAll": "الكل",
+  "admin.commissionPercent": "نسبة العمولة (%)",
+  "admin.settingsSaved": "تم حفظ الإعدادات",
+  "admin.settingsReadOnly": "تعديل الإعدادات متاح للمشرف العام فقط",
+  "admin.settingsHint": "تسري على الطلبات الجديدة فقط",
+  "admin.lastUpdated": "آخر تحديث",
+  "seller.inventory": "المخزون",
+  "seller.stockUpdated": "تم تحديث المخزون",
+  "seller.reviews": "تقييمات المتجر",
+  "seller.notifications": "الإشعارات",
+  "seller.noReviews": "لا توجد تقييمات بعد"
 }

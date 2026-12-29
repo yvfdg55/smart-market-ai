@@ -16,9 +16,11 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import record_audit
+from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.errors import ApiError
 from app.core.timeutil import ensure_utc, utcnow
+from app.modules.admin.models import PlatformSetting
 from app.modules.audit.models import AuditEvent
 from app.modules.catalog.models import Category, Product
 from app.modules.identity.deps import AuthContext, require_capability
@@ -400,6 +402,112 @@ async def security_summary(
         privileged_mfa_enabled=sum(1 for user in privileged if user.mfa_enabled),
         recent_events=[AuditOut.model_validate(event) for event in recent],
     )
+
+
+class ProductAdminOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    store_id: uuid.UUID
+    slug: str
+    name_ar: str
+    name_en: str
+    price_cents: int
+    currency: str
+    stock_quantity: int
+    status: str
+    created_at: datetime
+
+
+class ProductStatusUpdate(BaseModel):
+    status: str = Field(pattern="^(draft|published|archived)$")
+
+
+@router.get("/products", response_model=list[ProductAdminOut])
+async def list_all_products(
+    auth: Annotated[AuthContext, Depends(require_capability(Capability.ADMIN_PRODUCT_MODERATE))],
+    session: DB,
+    status: str | None = Query(default=None, pattern="^(draft|published|archived)$"),
+    limit: int = Query(default=100, ge=1, le=200),
+) -> list[Product]:
+    statement = select(Product).order_by(Product.created_at.desc()).limit(limit)
+    if status is not None:
+        statement = statement.where(Product.status == status)
+    result = await session.execute(statement)
+    return list(result.scalars().all())
+
+
+@router.patch("/products/{product_id}/status", response_model=ProductAdminOut)
+async def moderate_product(
+    product_id: uuid.UUID,
+    payload: ProductStatusUpdate,
+    auth: Annotated[AuthContext, Depends(require_capability(Capability.ADMIN_PRODUCT_MODERATE))],
+    session: DB,
+) -> Product:
+    product = await session.get(Product, product_id)
+    if product is None:
+        raise ApiError(404, "not_found", "Product not found")
+    previous = product.status
+    product.status = payload.status
+    await session.flush()
+    await record_audit(
+        session,
+        action="admin.product_status_changed",
+        actor_id=auth.user.id,
+        actor_role=auth.user.role,
+        resource_type="product",
+        resource_id=product.id,
+        store_id=product.store_id,
+        details={"from": previous, "to": payload.status},
+    )
+    return product
+
+
+class SettingsOut(BaseModel):
+    commission_rate_bps: int
+    updated_at: datetime | None = None
+
+
+class SettingsUpdate(BaseModel):
+    commission_rate_bps: int = Field(ge=0, le=5000)
+
+
+@router.get("/settings", response_model=SettingsOut)
+async def read_settings(
+    auth: Annotated[AuthContext, Depends(require_capability(Capability.ADMIN_COMMISSION_READ))],
+    session: DB,
+) -> SettingsOut:
+    row = await session.get(PlatformSetting, 1)
+    if row is not None:
+        return SettingsOut(commission_rate_bps=row.commission_rate_bps, updated_at=row.updated_at)
+    return SettingsOut(commission_rate_bps=get_settings().commission_rate_bps)
+
+
+@router.patch("/settings", response_model=SettingsOut)
+async def update_settings(
+    payload: SettingsUpdate,
+    auth: Annotated[AuthContext, Depends(require_capability(Capability.ADMIN_SETTINGS_MANAGE))],
+    session: DB,
+) -> SettingsOut:
+    row = await session.get(PlatformSetting, 1)
+    previous = row.commission_rate_bps if row is not None else get_settings().commission_rate_bps
+    if row is None:
+        row = PlatformSetting(id=1, commission_rate_bps=payload.commission_rate_bps)
+        session.add(row)
+    else:
+        row.commission_rate_bps = payload.commission_rate_bps
+    row.updated_by = auth.user.id
+    await session.flush()
+    await record_audit(
+        session,
+        action="admin.settings_updated",
+        actor_id=auth.user.id,
+        actor_role=auth.user.role,
+        resource_type="platform_settings",
+        resource_id="1",
+        details={"commission_rate_bps": {"from": previous, "to": payload.commission_rate_bps}},
+    )
+    return SettingsOut(commission_rate_bps=row.commission_rate_bps, updated_at=row.updated_at)
 
 
 @router.get("/audit", response_model=list[AuditOut])

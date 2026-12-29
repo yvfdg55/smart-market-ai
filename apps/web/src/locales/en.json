@@ -256,5 +256,22 @@
   "ledger.sale": "Sale",
   "ledger.commission": "Commission",
   "ledger.refund": "Refund",
-  "ledger.commission_reversal": "Commission reversal"
+  "ledger.commission_reversal": "Commission reversal",
+  "admin.products": "Product moderation",
+  "admin.settings": "System settings",
+  "admin.productName": "Product",
+  "admin.publishProduct": "Publish",
+  "admin.archiveProduct": "Archive",
+  "admin.noProducts": "No products",
+  "admin.filterAll": "All",
+  "admin.commissionPercent": "Commission rate (%)",
+  "admin.settingsSaved": "Settings saved",
+  "admin.settingsReadOnly": "Only a super admin can change settings",
+  "admin.settingsHint": "Applies to new orders only",
+  "admin.lastUpdated": "Last updated",
+  "seller.inventory": "Inventory",
+  "seller.stockUpdated": "Stock updated",
+  "seller.reviews": "Store reviews",
+  "seller.notifications": "Notifications",
+  "seller.noReviews": "No reviews yet"
 }

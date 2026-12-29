@@ -146,8 +146,8 @@ grafana ── query ──> prometheus                    [شبكة monitoring 
 
 ## 12. نتائج الاختبارات (آخر تشغيل: 2026-12-29)
 
-- `pytest` من جذر المستودع: **65 اختباراً ناجحاً + 2 متخطيان** (اختبارا RLS يعملان عند ضبط `SMA_TEST_POSTGRES_URL` و`SMA_TEST_POSTGRES_MIGRATOR_URL` وإلا يُتخطيان)، منها في آخر جزء: تقارير الإدارة والمراقبة الأمنية محميتان بالصلاحية وMFA، تفاصيل الطلب للبائع محصورة بمتجره (بائع آخر 404)، وتقييماتي تعرض تقييمات صاحب الجلسة فقط.
-- `apps/web`: `next build` نجح لـ 40 مساراً، و7 اختبارات vitest ناجحة، و`npm audit` بلا ثغرات، وفحص حقيقي عبر HTTP: `/customer/categories` و`/customer/reviews` و`/seller/orders/[id]` و`/admin/reports` و`/admin/commissions` و`/admin/security` (مع `/customer/profile` و`/customer/settings` و`/seller/analytics` و`/seller/questions` و`/seller/store` و`/admin/refunds` من الأجزاء السابقة) تستجيب 200 بجلسة الدور الصحيح، والمجهول يُحوَّل إلى `/login`، والعميل يُمنع من مسار البائع.
+- `pytest` من جذر المستودع: **67 اختباراً ناجحاً + 2 متخطيان** (اختبارا RLS يعملان عند ضبط `SMA_TEST_POSTGRES_URL` و`SMA_TEST_POSTGRES_MIGRATOR_URL` وإلا يُتخطيان)، منها في آخر جزء: تغيير إعدادات المنصة (نسبة العمولة) للمشرف العام فقط ويسري على الطلبات الجديدة (تحقق في اختبار دفع فعلي)، مراجعة المنتجات محميتة بصلاحية وMFA وتُسجَّل في التدقيق، وتقييمات المتجر محصورة بمتجر البائع.
+- `apps/web`: `next build` نجح لـ 45 مساراً، و7 اختبارات vitest ناجحة، و`npm audit` بلا ثغرات، وفحص حقيقي عبر HTTP: `/customer/categories` و`/customer/reviews` و`/seller/orders/[id]` و`/admin/reports` و`/admin/commissions` و`/admin/security` و`/admin/products` و`/admin/settings` و`/seller/inventory` و`/seller/reviews` و`/seller/notifications` (مع `/customer/profile` و`/customer/settings` و`/seller/analytics` و`/seller/questions` و`/seller/store` و`/admin/refunds` من الأجزاء السابقة) تستجيب 200 بجلسة الدور الصحيح، والمجهول يُحوَّل إلى `/login`، والعميل يُمنع من مسار البائع.
 - تشغيل اختباري بقاعدة PostgreSQL 16 + pgvector محلياً:
   - `alembic upgrade head` نجح (`0001_baseline`)، وامتداد `vector` مفعَّل.
   - `smart_market_app` أدرج وقرأ في `audit_events`، وفشل في `CREATE TABLE` (كما هو مطلوب).
@@ -157,7 +157,7 @@ grafana ── query ──> prometheus                    [شبكة monitoring 
 - `docker-compose config --quiet` نجح على ملف Compose كاملاً (تحقق من المخطط والمتغيرات، بلا حاجة لـ daemon).
 - `pip-audit -r services/api/requirements.txt`: **لا ثغرات معروفة**.
 - المرحلة 1 على PostgreSQL 16 المحلي: `alembic upgrade head` إلى `0002_identity_tenancy` نجح؛ اختبارات RLS الأربعة نجحت (عزل المتاجر، رفض الإدخال المزوَّر، الإدارة ترى الجميع، بلا سياق = صفر صفوف)؛ تجربة كاملة عبر HTTP حقيقية (تسجيل → دخول → إنشاء متجر → `/me` → جلسات → خروج) على قاعدة PostgreSQL نجحت، ورفض الخروج بلا رمز CSRF (403) سليم.
-- الترحيل `0006_profile_questions` (الهاتف للعميل + جدول `product_questions`) طُبّق على PostgreSQL 16 المحلي: `alembic upgrade head` ثم `downgrade -1` ثم `upgrade head` و`alembic check` بلا فروق عن النماذج.
+- الترحيلان `0006_profile_questions` (الهاتف للعميل + `product_questions`) و`0007_platform_settings` (إعدادات المنصة) طُبّقا على PostgreSQL 16 المحلي: `alembic upgrade head` ثم `downgrade -1` ثم `upgrade head` و`alembic check` بلا فروق عن النماذج.
 - Docker: ثُبّت 29.1.3 في بيئة التطوير و`dockerd` يقلع بـ `--bridge=none --iptables=false` ويسحب الصور، لكن تشغيل الحاويات مرفوض من البيئة (`setns` على `/proc/<pid>/ns/net` ممنوع، لا `/dev/net/tun`، لا `NET_ADMIN`)، لذلك لم يُنفَّذ `docker compose up`؛ تم التحقق من `docker-compose config` و`nginx -t` وترحيلات PostgreSQL وتشغيل الـ API فعلياً ضد Postgres محلي. يبقى بند واحد لإغلاق نهائي: `docker compose up -d --build` على جهاز فيه Docker.
 
 ## 13. أمان الواجهة الأمامية (apps/web)
@@ -177,6 +177,7 @@ grafana ── query ──> prometheus                    [شبكة monitoring 
 | 2026-12-29 | 0 | الهيكل الأساسي: رؤوس الأمان، حزم الأخطاء، allowlist للمسارات، فصل حسابات قاعدة البيانات، تحديث نطاقي مع أول migration |
 | 2026-12-29 | 1 | الهوية والعزل: Argon2id، جلسات خادم بكوكي HttpOnly + CSRF، تدوير وإبطال، حدّ محاولات، TOTP للحسابات الإدارية، RBAC/ABAC بالأدوار الستة، RLS على `stores`، تدقيق، رفع آمن بفحص المحتوى، اختبارات عزل |
 | 2026-12-29 | 2 | نواة السوق: تصنيفات ومنتجات ومتغيرات وصور، سلة، طلب متعدد البائعين (suborders لكل متجر)، عمولات ودفتر قيود، دفع بمزوّد محلي محاكٍ عبر بروتوكول قابل للاستبدال، شحن وتسليم، إرجاع واسترداد مع إعادة المخزون، إشعارات محلية، عملات ولغتان |
+| 2026-12-29 | 3 (6) | مراجعة المنتجات للإدارة، إعدادات النظام ونسبة العمولة (`platform_settings` ترحيل `0007`، صلاحيتا `admin.product.moderate` و`admin.settings.manage`)، وصفحات البائع: المخزون وتقييمات المتجر والإشعارات |
 | 2026-12-29 | 3 (5) | تقارير الإدارة (`GET /admin/reports`)، المراقبة الأمنية (`GET /admin/security`)، صفحة العمولات، تفاصيل الطلب للبائع (`GET /seller/suborders/{id}`)، تقييماتي (`GET /reviews/mine`)، صفحات التصنيفات وتقييماتي |
 | 2026-12-29 | 3 (4) | الملف الشخصي وإعدادات الحساب (الاسم والهاتف، تغيير كلمة المرور، الجلسات)، أسئلة العملاء وإجابات البائع (`product_questions` في ترحيل `0006_profile_questions`، صلاحيتا `question.ask`/`question.answer`)، تحليلات البائع (`GET /seller/analytics`)، استردادات الإدارة (`GET /admin/refunds`) وصفحاتها |
 | 2026-12-29 | 3 (3) | المفضلة والعناوين والتقييمات: `wishlist_items` و`product_reviews` و`addresses` (ترحيل `0005_customer_features`)، صلاحيات `wishlist.manage` و`review.write` و`address.manage`، قراءة التقييمات عامة وكتابتها مشروطة بشراء غير مسترد، وعزل كل عميل عن غيره |

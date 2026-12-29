@@ -55,6 +55,12 @@ export default async function AdminLayout({ children }: { children: ReactNode })
             <Link href="/admin/security" className="hover:underline">
               {t(locale, "admin.security")}
             </Link>
+            <Link href="/admin/products" className="hover:underline">
+              {t(locale, "admin.products")}
+            </Link>
+            <Link href="/admin/settings" className="hover:underline">
+              {t(locale, "admin.settings")}
+            </Link>
             <Link href="/admin/audit" className="hover:underline">
               {t(locale, "admin.audit")}
             </Link>

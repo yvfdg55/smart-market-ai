@@ -353,3 +353,32 @@ export interface MyReviewItem {
   comment: string;
   created_at: string;
 }
+
+export interface PlatformSettings {
+  commission_rate_bps: number;
+  updated_at: string | null;
+}
+
+export interface AdminProduct {
+  id: string;
+  store_id: string;
+  slug: string;
+  name_ar: string;
+  name_en: string;
+  price_cents: number;
+  currency: string;
+  stock_quantity: number;
+  status: string;
+  created_at: string;
+}
+
+export interface SellerReviewItem {
+  id: string;
+  product_id: string;
+  product_name_ar: string;
+  product_name_en: string;
+  author: string;
+  rating: number;
+  comment: string;
+  created_at: string;
+}

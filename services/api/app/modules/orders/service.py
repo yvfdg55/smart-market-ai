@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.errors import ApiError
 from app.core.timeutil import utcnow
+from app.modules.admin.models import PlatformSetting
 from app.modules.cart.models import Cart, CartItem
 from app.modules.catalog.models import Product, ProductVariant
 from app.modules.notifications.service import notify
@@ -24,6 +25,13 @@ PAID = "paid"
 async def _store_owner(session: AsyncSession, store_id: uuid.UUID) -> uuid.UUID | None:
     store = await session.get(Store, store_id)
     return store.owner_id if store is not None else None
+
+
+async def _commission_rate_bps(session: AsyncSession) -> int:
+    row = await session.get(PlatformSetting, 1)
+    if row is not None:
+        return row.commission_rate_bps
+    return get_settings().commission_rate_bps
 
 
 async def checkout(
@@ -47,6 +55,7 @@ async def checkout(
     if not cart_items:
         raise ApiError(409, "empty_cart", "Your cart is empty")
 
+    rate_bps = await _commission_rate_bps(session)
     lines: list[tuple[Product, ProductVariant | None, int, int]] = []
     for item in cart_items:
         product = await session.get(Product, item.product_id)
@@ -93,13 +102,13 @@ async def checkout(
     for store_id, store_lines in by_store.items():
         subtotal = sum(unit * quantity for _, _, quantity, unit in store_lines)
         shipping = settings.flat_shipping_cents
-        commission = (subtotal * settings.commission_rate_bps + 5000) // 10000
+        commission = (subtotal * rate_bps + 5000) // 10000
         suborder = Suborder(
             order_id=order.id,
             store_id=store_id,
             subtotal_cents=subtotal,
             shipping_cents=shipping,
-            commission_rate_bps=settings.commission_rate_bps,
+            commission_rate_bps=rate_bps,
             commission_cents=commission,
             seller_net_cents=subtotal + shipping - commission,
             total_cents=subtotal + shipping,

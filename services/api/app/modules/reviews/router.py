@@ -160,3 +160,50 @@ async def list_my_reviews(
         )
         for review, product in rows.all()
     ]
+
+
+seller_router = APIRouter(prefix="/seller/reviews", tags=["seller-reviews"])
+
+
+class SellerReviewOut(BaseModel):
+    id: uuid.UUID
+    product_id: uuid.UUID
+    product_name_ar: str
+    product_name_en: str
+    author: str
+    rating: int
+    comment: str
+    created_at: datetime
+
+
+@seller_router.get("", response_model=list[SellerReviewOut])
+async def list_store_reviews(
+    auth: Annotated[AuthContext, Depends(require_capability(Capability.SELLER_STORE_READ))],
+    session: DB,
+    limit: int = 100,
+) -> list[SellerReviewOut]:
+    from app.modules.identity.models import User
+
+    if auth.store_id is None:
+        raise ApiError(409, "store_required", "Create your store before viewing reviews")
+    rows = await session.execute(
+        select(ProductReview, Product, User.full_name)
+        .join(Product, Product.id == ProductReview.product_id)
+        .join(User, User.id == ProductReview.customer_id)
+        .where(Product.store_id == auth.store_id)
+        .order_by(ProductReview.created_at.desc())
+        .limit(min(max(limit, 1), 200))
+    )
+    return [
+        SellerReviewOut(
+            id=review.id,
+            product_id=review.product_id,
+            product_name_ar=product.name_ar,
+            product_name_en=product.name_en,
+            author=_first_name(full_name),
+            rating=review.rating,
+            comment=review.comment,
+            created_at=review.created_at,
+        )
+        for review, product, full_name in rows.all()
+    ]

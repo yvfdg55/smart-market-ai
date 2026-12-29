@@ -100,3 +100,32 @@ export async function answerQuestionAction(formData: FormData): Promise<void> {
   }
   revalidatePath("/seller/questions");
 }
+
+
+export async function updateStockAction(formData: FormData): Promise<void> {
+  const productId = String(formData.get("product_id") ?? "");
+  const stock = Number(formData.get("stock_quantity") ?? NaN);
+  if (!Number.isInteger(stock) || stock < 0) {
+    redirect("/seller/inventory?error=1");
+  }
+  try {
+    await authedFetch(`/api/v1/seller/products/${productId}`, {
+      method: "PATCH",
+      body: { stock_quantity: stock },
+    });
+  } catch {
+    redirect("/seller/inventory?error=1");
+  }
+  revalidatePath("/seller/inventory");
+  redirect("/seller/inventory?saved=1");
+}
+
+export async function markSellerNotificationReadAction(formData: FormData): Promise<void> {
+  const notificationId = String(formData.get("notification_id") ?? "");
+  try {
+    await authedFetch(`/api/v1/notifications/${notificationId}/read`, { method: "POST" });
+  } catch {
+    redirect("/seller/notifications?error=1");
+  }
+  revalidatePath("/seller/notifications");
+}
