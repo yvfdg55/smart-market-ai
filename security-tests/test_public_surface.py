@@ -23,6 +23,8 @@ PUBLIC_ALLOWLIST = {
     "/api/v1/catalog/categories",
     "/api/v1/catalog/products",
     "/api/v1/catalog/products/{product_id}",
+    # Optional auth: anonymous callers only reach images of published products.
+    "/api/v1/media/{media_id}",
 }
 
 _ANY_UUID = "00000000-0000-0000-0000-000000000000"

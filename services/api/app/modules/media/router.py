@@ -16,6 +16,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, File, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import rate_limit
@@ -23,7 +24,8 @@ from app.core.audit import record_audit
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.errors import ApiError
-from app.modules.identity.deps import AuthDep
+from app.modules.catalog.models import Product, ProductImage
+from app.modules.identity.deps import AuthContext, AuthDep, get_auth_optional
 from app.modules.identity.rbac import Role
 from app.modules.media.models import MediaAsset
 
@@ -119,15 +121,33 @@ async def upload_media(
     return asset
 
 
+async def _is_public_storefront_image(session: AsyncSession, media_id: uuid.UUID) -> bool:
+    """An image attached to a published product is part of the public storefront."""
+    result = await session.execute(
+        select(ProductImage.id)
+        .join(Product, Product.id == ProductImage.product_id)
+        .where(ProductImage.media_id == media_id, Product.status == "published")
+        .limit(1)
+    )
+    return result.scalar_one_or_none() is not None
+
+
 @router.get("/{media_id}")
-async def download_media(media_id: uuid.UUID, auth: AuthDep, session: DB) -> FileResponse:
+async def download_media(
+    media_id: uuid.UUID,
+    session: DB,
+    auth: Annotated[AuthContext | None, Depends(get_auth_optional)] = None,
+) -> FileResponse:
     asset = await session.get(MediaAsset, media_id)
     if asset is None:
         raise ApiError(404, "not_found", "File not found")
 
-    is_owner = asset.owner_id == auth.user.id
-    is_admin = Role(auth.user.role) in _ALLOWED_ROLES_FOR_ANY_DOWNLOAD
-    if not (is_owner or is_admin):
+    is_owner = auth is not None and asset.owner_id == auth.user.id
+    is_admin = auth is not None and Role(auth.user.role) in _ALLOWED_ROLES_FOR_ANY_DOWNLOAD
+    is_public = False
+    if not (is_owner or is_admin) and asset.content_type.startswith("image/"):
+        is_public = await _is_public_storefront_image(session, asset.id)
+    if not (is_owner or is_admin or is_public):
         # Same answer as a missing file: never confirm that someone else's media exists.
         raise ApiError(404, "not_found", "File not found")
 

@@ -93,6 +93,16 @@ async def get_auth(request: Request, session: Annotated[AsyncSession, Depends(ge
 AuthDep = Annotated[AuthContext, Depends(get_auth)]
 
 
+async def get_auth_optional(request: Request, session: Annotated[AsyncSession, Depends(get_db)]) -> AuthContext | None:
+    """Resolve the caller when a session cookie is present, otherwise None."""
+    if not request.cookies.get(get_settings().session_cookie_name):
+        return None
+    try:
+        return await get_auth(request, session)
+    except ApiError:
+        return None
+
+
 def require_capability(capability: Capability) -> Callable[..., Awaitable[AuthContext]]:
     """Dependency factory: caller must hold ``capability`` (deny by default)."""
 

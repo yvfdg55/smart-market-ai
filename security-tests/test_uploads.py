@@ -63,3 +63,33 @@ def test_other_users_cannot_download_someone_elses_media(client, app) -> None:
     register_and_login(stranger, "up4@example.com")
     response = stranger.get(f"{API}/media/{media_id}")
     assert response.status_code == 404
+
+
+def test_published_product_image_is_public_and_draft_is_not(app) -> None:
+    from testsupport import create_product, make_seller
+
+    seller, token, _ = make_seller(app, "pubimg@example.com", "pubimg-shop")
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+
+    published_media = _upload(seller, token, png).json()
+    create_product(seller, token, "with-image", price_cents=1000, status="published")
+    product = seller.get(f"{API}/seller/products").json()[0]
+    attached = seller.post(
+        f"{API}/seller/products/{product['id']}/images",
+        json={"media_id": published_media["id"], "position": 0},
+        headers=csrf(token),
+    )
+    assert attached.status_code == 201
+
+    anon = TestClient(app)
+    assert anon.get(f"{API}/media/{published_media['id']}").status_code == 200
+
+    # An image attached only to a draft product stays private.
+    draft_media = _upload(seller, token, png, filename="draft.png").json()
+    draft = create_product(seller, token, "draft-image", price_cents=1000, status="draft")
+    seller.post(
+        f"{API}/seller/products/{draft['id']}/images",
+        json={"media_id": draft_media["id"], "position": 0},
+        headers=csrf(token),
+    )
+    assert anon.get(f"{API}/media/{draft_media['id']}").status_code == 404

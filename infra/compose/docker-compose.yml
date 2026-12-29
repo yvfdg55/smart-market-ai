@@ -95,6 +95,23 @@ services:
       start_period: 5s
     networks: [edge, data, monitoring]
 
+  web:
+    build:
+      context: ../../apps/web
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      API_BASE_URL: http://api:8000
+      NEXT_TELEMETRY_DISABLED: "1"
+    depends_on:
+      api:
+        condition: service_healthy
+    read_only: true
+    tmpfs: [/tmp, /app/.next/cache]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    networks: [edge]
+
   gateway:
     image: nginx:1.27-alpine
     restart: unless-stopped
@@ -108,6 +125,8 @@ services:
     depends_on:
       api:
         condition: service_healthy
+      web:
+        condition: service_started
     security_opt: ["no-new-privileges:true"]
     networks: [edge]
 
