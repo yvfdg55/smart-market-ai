@@ -41,6 +41,23 @@ services:
       - no-new-privileges:true
     networks: [data]
 
+  rabbitmq:
+    image: rabbitmq:3.12-management-alpine
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: sma
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in .env}
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    security_opt:
+      - no-new-privileges:true
+    networks: [data]
+
   migrate:
     build:
       context: ../../services/api
@@ -72,10 +89,17 @@ services:
       SMA_DATABASE_URL: postgresql+asyncpg://smart_market_app:${APP_PASSWORD}@db:5432/${POSTGRES_DB:-smart_market}
       SMA_REDIS_URL: redis://cache:6379/0
       SMA_ALLOWED_HOSTS: '["localhost", "127.0.0.1"]'
+      SMA_MAIL_DIR: /var/lib/smart-market/mail
+      SMA_WORKER_BROKER_URL: amqp://sma:${RABBITMQ_PASSWORD}@rabbitmq:5672//
+      SMA_WORKER_RESULT_BACKEND: redis://cache:6379/2
+    volumes:
+      - mail_data:/var/lib/smart-market/mail
     depends_on:
       db:
         condition: service_healthy
       cache:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
@@ -94,6 +118,50 @@ services:
       retries: 10
       start_period: 5s
     networks: [edge, data, monitoring]
+
+  worker:
+    build:
+      context: ../../services/api
+      dockerfile: Dockerfile
+      target: runtime
+    restart: unless-stopped
+    command:
+      - celery
+      - -A
+      - app.workers.celery_app
+      - worker
+      - --beat
+      - --loglevel=info
+      - -Q
+      - indexing,maintenance
+    environment:
+      SMA_ENVIRONMENT: ${SMA_ENVIRONMENT:-production}
+      SMA_DATABASE_URL: postgresql+asyncpg://smart_market_app:${APP_PASSWORD}@db:5432/${POSTGRES_DB:-smart_market}
+      SMA_REDIS_URL: redis://cache:6379/0
+      SMA_WORKER_BROKER_URL: amqp://sma:${RABBITMQ_PASSWORD}@rabbitmq:5672//
+      SMA_WORKER_RESULT_BACKEND: redis://cache:6379/2
+    depends_on:
+      db:
+        condition: service_healthy
+      cache:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - "celery -A app.workers.celery_app inspect ping -d celery@$${HOSTNAME} --timeout 5 | grep -q pong"
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+    networks: [data]
 
   web:
     build:
@@ -167,6 +235,8 @@ volumes:
   db_data:
   prom_data:
   grafana_data:
+  rabbitmq_data:
+  mail_data:
 
 networks:
   edge:

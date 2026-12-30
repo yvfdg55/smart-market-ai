@@ -83,7 +83,34 @@
 
 التعاوني يتفوق على خط الأساس «الأكثر مبيعاً» والمحتوى على هذه البيانات، والمزج يرفع hit@3 إلى 0.722. الأرقام من تشغيل فعلي وتُعاد عند تغيير البيانات أو الأوزان.
 
+## العامل الخلفي (Celery) وقياس الأداء
+
+| المكوّن | الملف | الدور |
+|---|---|---|
+| إعداد Celery | `services/api/app/workers/celery_app.py` | JSON فقط، `timezone=UTC`، `task_acks_late`، `task_reject_on_worker_lost`، حدّا وقت 120/90 ثانية، `worker_prefetch_multiplier=1`، `worker_max_tasks_per_child=200`، مسارات طوابير `indexing` و`maintenance`، وجدولة beat |
+| المهام | `services/api/app/workers/tasks.py` | `products.index_product`، `products.reindex`، `maintenance.cleanup_expired_tokens`، `maintenance.cleanup_expired_idempotency_keys` — كلها idempotent مع إعادة محاولة بتباعد متزايد (حتى 3 محاولات للفهرسة) وتسجيل الفشل |
+| منطق المهام | `services/api/app/workers/jobs.py` | دوال async نقية تُختبر مباشرة وتعمل على جلسة قاعدة البيانات |
+| الإرسال الآمن | `services/api/app/workers/dispatch.py` | `enqueue` يرفع `503 worker_unavailable` بوضوح إن تعذّر الوصول للوسيط |
+| جدولة beat | `celery_app.conf.beat_schedule` | تنظيف الرموز كل ساعة، مفاتيح التكرار كل 6 ساعات، إعادة فهرسة كاملة يومياً 03:00 UTC |
+| Compose | `infra/compose/docker-compose.yml` | خدمة `rabbitmq` (3.12-management) وخدمة `worker` (نفس صورة الـ API، `celery ... worker --beat -Q indexing,maintenance`) مع فحوص صحة |
+
+- **التشغيل محلياً بلا RabbitMQ:** يكفي Redis: `SMA_WORKER_BROKER_URL=redis://127.0.0.1:6379/1` و`SMA_WORKER_RESULT_BACKEND=redis://127.0.0.1:6379/2` ثم `celery -A app.workers.celery_app worker --loglevel=info -Q indexing,maintenance`.
+- **فهرسة عند الكتابة تبقى فورية** (تضمين محلي رخيص < مللي ثانية)، بينما المهام الثقيلة/الدورية (إعادة الفهرسة الكاملة، التنظيف) تعمل في العامل. `POST /ai/index/rebuild?background=true` يرسل المهمة ويعيد `queued` و`task_id`، وبلا العامل يعيد 503 بوضوح؛ `background=false` (الافتراضي) يبني الفهرس فوراً.
+- **فحص حي:** مع Redis 7 وعامل Celery حقيقي نفّذت `reindex` فأعادت 26 منتجاً و`cleanup_expired_tokens` فأعادت 0، واستدعاء `?background=true` من الـ API أعاد `task_id` وظهرت المهمة في سجل العامل بنجاح في 0.075 ثانية.
+
+### قياس الأداء (`python -m app.modules.ai.benchmark`)
+
+كتالوج تركيبي 2000 منتج عربي/إنجليزي:
+
+| المقياس | القيمة |
+|---|---|
+| تضمين 2000 نصاً (إجمالي) | 0.185 ثانية |
+| معدل التضمين | 10,821 نصاً/ثانية |
+| ترتيب 50 استعلاماً على 2000 متجه (مسار بايثون/SQLite) | p50 = 29.06ms، p95 = 31.23ms |
+
+الأرقام من تشغيل فعلي في هذه البيئة؛ على PostgreSQL يُستخدم فهرس pgvector HNSW للبحث بدل الحساب في بايثون. قياس حمل HTTP الكامل يحتاج بيئة Docker (لم تُنفَّذ هنا).
+
 ## ما بقي في المرحلة 4
 
-- نقل الفهرسة الثقيلة إلى عامل خلفي (Celery/RabbitMQ) عند إضافته في مرحلة المعالجة الخلفية، واستبدال نموذج التضمين المحلي عند جاهزية أوزانه.
-- اختبارات أداء (حجم كتالوج أكبر) وتقرير جودة موسّع.
+- استبدال نموذج التضمين المحلي عند جاهزية أوزان محلية (نفس واجهة `embed_text`).
+- اختبارات حمل HTTP على أكوام Docker كاملة عند توفرها.

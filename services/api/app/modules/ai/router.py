@@ -14,6 +14,7 @@ from app.core.db import get_db
 from app.modules.ai import service
 from app.modules.identity.deps import AuthContext, require_capability
 from app.modules.identity.rbac import Capability
+from app.workers.dispatch import enqueue
 
 router = APIRouter(prefix="/ai", tags=["ai"])
 DB = Annotated[AsyncSession, Depends(get_db)]
@@ -41,7 +42,9 @@ class RecommendationsOut(BaseModel):
 
 
 class ReindexOut(BaseModel):
-    indexed: int
+    indexed: int | None = None
+    queued: bool = False
+    task_id: str | None = None
 
 
 @router.get("/recommendations", response_model=RecommendationsOut)
@@ -77,7 +80,21 @@ async def recommendations(
 async def rebuild_index(
     auth: Annotated[AuthContext, Depends(require_capability(Capability.ADMIN_AI_MANAGE))],
     session: DB,
+    background: bool = Query(default=False),
 ) -> ReindexOut:
+    if background:
+        from app.workers.tasks import reindex_products
+
+        task_id = enqueue(reindex_products)
+        await record_audit(
+            session,
+            action="ai.index_rebuild_queued",
+            actor_id=auth.user.id,
+            actor_role=auth.user.role,
+            resource_type="product_embeddings",
+            details={"task_id": task_id},
+        )
+        return ReindexOut(queued=True, task_id=task_id)
     indexed = await service.reindex_all_products(session)
     await record_audit(
         session,

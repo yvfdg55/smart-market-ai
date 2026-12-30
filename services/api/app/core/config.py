@@ -71,7 +71,17 @@ class Settings(BaseSettings):
     # --- Local mail sink (no external provider required) ------------------
     mail_dir: Path = Path("var/mail")
 
-    @field_validator("redis_url", "migration_database_url", mode="before")
+    # --- Background jobs (Celery; Redis or RabbitMQ broker) ----------------
+    worker_broker_url: str | None = None
+    worker_result_backend: str | None = None
+    worker_eager: bool = False
+    worker_task_time_limit_seconds: int = 120
+    worker_task_soft_time_limit_seconds: int = 90
+    worker_retry_delay_seconds: int = 30
+
+    @field_validator(
+        "redis_url", "migration_database_url", "worker_broker_url", "worker_result_backend", mode="before"
+    )
     @classmethod
     def _empty_string_is_none(cls, value: object) -> object:
         if isinstance(value, str) and not value.strip():

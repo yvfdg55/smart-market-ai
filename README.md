@@ -2,7 +2,7 @@
 
 Multi-vendor marketplace with a fully local AI and ML stack. Self-hosted, offline after setup, no external services at run time.
 
-**الحالة: المراحل 0–3 مغلقة، والمرحلة 4 جارية (الجزء الأول: تضمين محلي، pgvector، بحث دلالي وهجين، منتجات مشابهة، توصيات محتوى).** راجع `docs/SECURITY.md` و`docs/AI.md`.
+**الحالة: المراحل 0–4 مغلقة (المرحلة 4: تضمين محلي وpgvector، بحث دلالي وهجين، توصيات تعاونية، تقوية الهوية، وعامل Celery خلفي)، والمرحلة 5 هي التالية.** راجع `docs/SECURITY.md` و`docs/AI.md`.
 
 ## Repository layout
 
@@ -71,10 +71,12 @@ uvicorn app.main:app --reload
 | `SMA_REDIS_URL` | اتصال الكاش؛ فراغه يعطّل التحقق من الكاش |
 | `SMA_ALLOWED_HOSTS` | قائمة JSON لمصادر المضيف المسموحة |
 | `SMA_MAIL_DIR` | مجلد صندوق البريد المحلي (رسائل التحقق وإعادة التعيين كملفات `.eml`؛ لا مزوّد بريد خارجي) |
+| `SMA_WORKER_BROKER_URL` | وسيط Celery (RabbitMQ في Compose، أو Redis محلياً؛ افتراضياً `redis://127.0.0.1:6379/1`) |
+| `SMA_WORKER_RESULT_BACKEND` | مخزن نتائج المهام (Redis في Compose) |
 
 ## Phase 0 acceptance
 
-- [x] هيكل المستودع + تكوين Compose (db, cache, migrate, api, gateway, prometheus, grafana)
+- [x] هيكل المستودع + تكوين Compose (db, cache, rabbitmq, migrate, api, worker, gateway, prometheus, grafana)
 - [x] FastAPI Modular Monolith: config / db / أخطاء موحّدة / رؤوس أمان / request id / metrics
 - [x] Alembic: `0001_baseline` (pgvector + `audit_events`)، تحقق على PostgreSQL 16 محلياً
 - [x] دور تشغيل بلا صلاحيات إنشاء ولا superuser (متحقق عملياً)
@@ -162,11 +164,13 @@ npm run test:e2e             # رحلات المتصفح (Playwright) + فحوص
 - [x] ترتيب نتائج البحث (`sort=relevance|price_asc|price_desc|newest`) وتقييم التوصيات مقابل خط الأساس في `docs/AI.md` (hit@3: 0.472 للأكثر مبيعاً مقابل 0.722 للمزج)
 - [x] اختباران إضافيان للتعاون بين العملاء والترتيب (إجمالي 6 في `test_semantic_search.py`)
 - [x] تقوية الهوية من البرومبت 04: توثيق البريد (`POST /auth/email/verify` و`/email/verify/request` مع صندوق بريد محلي)، إعادة تعيين كلمة المرور (`POST /auth/password/reset/request` و`/reset/confirm`، رموز مجزّأة تستخدم مرة واحدة وإبطال كل الجلسات)، تعليق الحساب (`PATCH /admin/users/{id}/status` مع إبطال الجلسات ومنع المشرف من تعليق حساب مميز)، ومنع تكرار الطلب بمفتاح `Idempotency-Key` على `POST /orders/checkout` (ترحيل `0009_auth_recovery_idempotency`)
-- [ ] نقل الفهرسة إلى عامل خلفي (Celery/RabbitMQ) — مرحلة المعالجة الخلفية
+- [x] عامل خلفي Celery مع RabbitMQ في Compose وRedis محلياً: مهام فهرسة منتج/إعادة الفهرسة وتنظيف الرموز ومفاتيح التكرار (`app/workers/`)، إعادة محاولات بتباعد متزايد وحدود وقت و`acks_late` وطوابير `indexing`/`maintenance` وجدولة beat، مع `background=true` على `POST /ai/index/rebuild` و503 واضحة إن غاب العامل (ترحيل لا يحتاجه، 5 اختبارات في `test_worker_tasks.py`)
+- [x] قياس أداء محلي (`app.modules.ai.benchmark`): 2000 منتج، تضمين 10,821 نصاً/ثانية، ترتيب الاستعلام p50 = 29.06ms وp95 = 31.23ms (مسار بايثون/SQLite؛ على PostgreSQL يستخدم pgvector HNSW)
+- [x] فحص حي لعامل Celery فعلي مع وسيط Redis: تنفيذ `reindex` و`cleanup` واستدعاء `background=true` من الـ API
 
 ## Next phases
 
-تكتمل المرحلة 4 بالعامل الخلفي واختبارات الأداء، ثم المرحلة 5 (التنبؤ والتسعير واكتشاف الاحتيال) ثم 6–7.
+المرحلة 5: التنبؤ والتسعير واكتشاف الاحتيال والمخزون (مقترحات موثّقة بلا كتابة مباشرة على جداول التجارة) ثم المرحلة 6 (الوكلاء) ثم 7 (الإغلاق التشغيلي).
 
 ## حالة التحقق من Docker
 
