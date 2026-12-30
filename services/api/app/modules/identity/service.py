@@ -71,10 +71,7 @@ async def authenticate(session, *, email: str, password: str) -> User | None:
     user = await get_user_by_email(session, email)
     if user is None:
         # Verify against a dummy hash so timing does not reveal missing accounts.
-        dummy_hash = (
-            "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHRzb21lc2FsdA$"
-            "0000000000000000000000000000000000000000000"
-        )
+        dummy_hash = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHRzb21lc2FsdA$0000000000000000000000000000000000000000000"
         verify_password(password, dummy_hash)
         return None
     if not verify_password(password, user.password_hash):
@@ -125,9 +122,7 @@ async def consume_auth_token(session, raw_token: str, purpose: str) -> User | No
     """Mark a valid, unexpired token as used and return its owner."""
     row = (
         await session.execute(
-            select(AuthToken).where(
-                AuthToken.token_hash == token_hash(raw_token), AuthToken.purpose == purpose
-            )
+            select(AuthToken).where(AuthToken.token_hash == token_hash(raw_token), AuthToken.purpose == purpose)
         )
     ).scalar_one_or_none()
     if row is None or row.used_at is not None:
@@ -209,6 +204,7 @@ async def change_password(session, user: User, *, current_password: str, new_pas
 
 
 # --- MFA (TOTP) -------------------------------------------------------------
+
 
 def new_totp_secret() -> str:
     return pyotp.random_base32()

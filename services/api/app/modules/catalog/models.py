@@ -8,8 +8,10 @@ from datetime import datetime
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -50,7 +52,13 @@ class Category(Base):
 
 class Product(Base):
     __tablename__ = "products"
-    __table_args__ = (UniqueConstraint("store_id", "slug", name="uq_products_store_slug"),)
+    __table_args__ = (
+        UniqueConstraint("store_id", "slug", name="uq_products_store_slug"),
+        CheckConstraint("price_cents >= 0", name="ck_products_price_nonnegative"),
+        CheckConstraint("stock_quantity >= 0", name="ck_products_stock_nonnegative"),
+        Index("ix_products_store_status", "store_id", "status"),
+        Index("ix_products_category_status", "category_id", "status"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     store_id: Mapped[uuid.UUID] = mapped_column(
@@ -83,6 +91,10 @@ class Product(Base):
 
 class ProductVariant(Base):
     __tablename__ = "product_variants"
+    __table_args__ = (
+        CheckConstraint("price_cents IS NULL OR price_cents >= 0", name="ck_product_variants_price_nonnegative"),
+        CheckConstraint("stock_quantity >= 0", name="ck_product_variants_stock_nonnegative"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     product_id: Mapped[uuid.UUID] = mapped_column(
@@ -107,9 +119,7 @@ class ProductImage(Base):
     product_id: Mapped[uuid.UUID] = mapped_column(
         Uuid, ForeignKey("products.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    media_id: Mapped[uuid.UUID] = mapped_column(
-        Uuid, ForeignKey("media_assets.id", ondelete="CASCADE"), nullable=False
-    )
+    media_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("media_assets.id", ondelete="CASCADE"), nullable=False)
     position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 

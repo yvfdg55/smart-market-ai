@@ -25,6 +25,7 @@ from app.modules.catalog.schemas import (
 )
 from app.modules.identity.deps import AuthContext, require_capability
 from app.modules.identity.rbac import Capability
+from app.modules.inventory.service import record_movement
 from app.modules.media.models import MediaAsset
 
 public_router = APIRouter(prefix="/catalog", tags=["catalog"])
@@ -59,9 +60,7 @@ def _require_store_id(auth: AuthContext) -> uuid.UUID:
 
 
 async def _owned_product(session: AsyncSession, product_id: uuid.UUID, store_id: uuid.UUID) -> Product:
-    result = await session.execute(
-        select(Product).where(Product.id == product_id, Product.store_id == store_id)
-    )
+    result = await session.execute(select(Product).where(Product.id == product_id, Product.store_id == store_id))
     product = result.scalar_one_or_none()
     if product is None:
         # Another seller's product is indistinguishable from a missing one.
@@ -70,6 +69,7 @@ async def _owned_product(session: AsyncSession, product_id: uuid.UUID, store_id:
 
 
 # --- Public browsing --------------------------------------------------------
+
 
 @public_router.get("/categories", response_model=list[CategoryOut])
 async def list_categories(session: DB) -> list[Category]:
@@ -97,15 +97,9 @@ async def list_products(
         needle = f"%{q.strip()}%"
         conditions.append(or_(Product.name_ar.ilike(needle), Product.name_en.ilike(needle)))
 
-    total = (
-        await session.execute(select(func.count()).select_from(Product).where(*conditions))
-    ).scalar_one()
+    total = (await session.execute(select(func.count()).select_from(Product).where(*conditions))).scalar_one()
     rows = await session.execute(
-        select(Product)
-        .where(*conditions)
-        .order_by(Product.created_at.desc())
-        .offset((page - 1) * limit)
-        .limit(limit)
+        select(Product).where(*conditions).order_by(Product.created_at.desc()).offset((page - 1) * limit).limit(limit)
     )
     items = [_to_out(product) for product in rows.scalars().unique().all()]
     return ProductPage(items=items, page=page, limit=limit, total=int(total))
@@ -120,6 +114,7 @@ async def get_product(product_id: uuid.UUID, session: DB) -> ProductOut:
 
 
 # --- Seller product management ---------------------------------------------
+
 
 @seller_router.get("", response_model=list[ProductOut])
 async def list_my_products(
@@ -174,6 +169,26 @@ async def create_product(
     ]
     session.add(product)
     await session.flush()
+    if product.stock_quantity > 0:
+        record_movement(
+            session,
+            store_id=store_id,
+            product_id=product.id,
+            movement_type="initial",
+            quantity_delta=product.stock_quantity,
+            reason="product created",
+        )
+    for variant in product.variants:
+        if variant.stock_quantity > 0:
+            record_movement(
+                session,
+                store_id=store_id,
+                product_id=product.id,
+                variant_id=variant.id,
+                movement_type="initial",
+                quantity_delta=variant.stock_quantity,
+                reason="variant created",
+            )
 
     for position, media_id in enumerate(payload.image_media_ids):
         await _attach_image(session, product, media_id, position, auth.user.id)
@@ -213,6 +228,7 @@ async def update_product(
     product = await _owned_product(session, product_id, store_id)
 
     data = payload.model_dump(exclude_unset=True)
+    previous_stock = product.stock_quantity
     variants = data.pop("variants", None)
     if "slug" in data and data["slug"] != product.slug:
         duplicate = await session.execute(
@@ -239,6 +255,16 @@ async def update_product(
         ]
     await session.flush()
     await session.refresh(product)
+    stock_delta = product.stock_quantity - previous_stock
+    if stock_delta != 0:
+        record_movement(
+            session,
+            store_id=store_id,
+            product_id=product.id,
+            movement_type="adjustment",
+            quantity_delta=stock_delta,
+            reason="manual stock update",
+        )
     await ai_service.upsert_product_embedding(session, product)
     await record_audit(
         session,

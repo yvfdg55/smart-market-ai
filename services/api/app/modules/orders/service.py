@@ -14,6 +14,14 @@ from app.core.timeutil import utcnow
 from app.modules.admin.models import PlatformSetting
 from app.modules.cart.models import Cart, CartItem
 from app.modules.catalog.models import Product, ProductVariant
+from app.modules.inventory.service import record_movement, record_status
+from app.modules.ledger.service import (
+    PLATFORM_CASH,
+    PLATFORM_COMMISSION,
+    LineInput,
+    post_transaction,
+    seller_payable_code,
+)
 from app.modules.notifications.service import notify
 from app.modules.orders.models import LedgerEntry, Order, OrderItem, Payment, ReturnRequest, Suborder
 from app.modules.orders.payments import get_provider
@@ -65,9 +73,7 @@ async def checkout(
         if item.variant_id is not None and (variant is None or not variant.is_active):
             raise ApiError(409, "product_unavailable", "A product variant in your cart is no longer available")
         unit_price = (
-            variant.price_cents
-            if variant is not None and variant.price_cents is not None
-            else product.price_cents
+            variant.price_cents if variant is not None and variant.price_cents is not None else product.price_cents
         )
         lines.append((product, variant, item.quantity, unit_price))
 
@@ -99,6 +105,7 @@ async def checkout(
 
     order_subtotal = 0
     order_shipping = 0
+    created_suborders: list[Suborder] = []
     for store_id, store_lines in by_store.items():
         subtotal = sum(unit * quantity for _, _, quantity, unit in store_lines)
         shipping = settings.flat_shipping_cents
@@ -116,6 +123,7 @@ async def checkout(
         )
         session.add(suborder)
         await session.flush()
+        created_suborders.append(suborder)
 
         for product, variant, quantity, unit_price in store_lines:
             if variant is not None:
@@ -139,17 +147,29 @@ async def checkout(
             if variant is not None:
                 name_ar = f"{product.name_ar} — {variant.name_ar}"
                 name_en = f"{product.name_en} — {variant.name_en}"
-            session.add(
-                OrderItem(
-                    suborder_id=suborder.id,
-                    product_id=product.id,
-                    variant_id=variant.id if variant is not None else None,
-                    name_ar=name_ar[:200],
-                    name_en=name_en[:200],
-                    unit_price_cents=unit_price,
-                    quantity=quantity,
-                    line_total_cents=unit_price * quantity,
-                )
+            order_item = OrderItem(
+                id=uuid.uuid4(),
+                suborder_id=suborder.id,
+                product_id=product.id,
+                variant_id=variant.id if variant is not None else None,
+                name_ar=name_ar[:200],
+                name_en=name_en[:200],
+                unit_price_cents=unit_price,
+                quantity=quantity,
+                line_total_cents=unit_price * quantity,
+            )
+            session.add(order_item)
+            await session.flush()
+            record_movement(
+                session,
+                store_id=store_id,
+                product_id=product.id,
+                variant_id=variant.id if variant is not None else None,
+                order_id=order.id,
+                order_item_id=order_item.id,
+                movement_type="sale",
+                quantity_delta=-quantity,
+                reason="order checkout",
             )
         owner_id = await _store_owner(session, store_id)
         if owner_id is not None:
@@ -168,6 +188,16 @@ async def checkout(
     order.subtotal_cents = order_subtotal
     order.shipping_cents = order_shipping
     order.total_cents = order_subtotal + order_shipping
+    record_status(session, order_id=order.id, from_status=None, to_status="pending_payment", note="checkout")
+    for suborder in created_suborders:
+        record_status(
+            session,
+            order_id=order.id,
+            suborder_id=suborder.id,
+            from_status=None,
+            to_status="pending_payment",
+            note="checkout",
+        )
 
     for item in cart_items:
         await session.delete(item)
@@ -199,11 +229,18 @@ async def pay_order(session: AsyncSession, order: Order) -> Order:
 
     order.status = PAID
     order.paid_at = now
+    record_status(session, order_id=order.id, from_status="pending_payment", to_status=PAID, note="payment captured")
 
-    suborders = list(
-        (await session.execute(select(Suborder).where(Suborder.order_id == order.id))).scalars()
-    )
+    suborders = list((await session.execute(select(Suborder).where(Suborder.order_id == order.id))).scalars())
     for suborder in suborders:
+        record_status(
+            session,
+            order_id=order.id,
+            suborder_id=suborder.id,
+            from_status=suborder.status,
+            to_status=PAID,
+            note="payment captured",
+        )
         suborder.status = PAID
         session.add(
             LedgerEntry(
@@ -226,6 +263,22 @@ async def pay_order(session: AsyncSession, order: Order) -> Order:
                 currency=order.currency,
                 description="Platform commission",
             )
+        )
+        sale_lines = [
+            LineInput(PLATFORM_CASH, "debit", suborder.total_cents),
+            LineInput(seller_payable_code(suborder.store_id), "credit", suborder.seller_net_cents),
+        ]
+        if suborder.commission_cents > 0:
+            sale_lines.append(LineInput(PLATFORM_COMMISSION, "credit", suborder.commission_cents))
+        await post_transaction(
+            session,
+            kind="sale",
+            currency=order.currency,
+            order_id=order.id,
+            suborder_id=suborder.id,
+            store_id=suborder.store_id,
+            lines=sale_lines,
+            memo="Order sale",
         )
         owner_id = await _store_owner(session, suborder.store_id)
         if owner_id is not None:
@@ -259,6 +312,14 @@ async def ship_suborder(
         raise ApiError(404, "not_found", "Order not found")
     if suborder.status != PAID:
         raise ApiError(409, "invalid_state", "Only paid orders can be shipped")
+    record_status(
+        session,
+        order_id=suborder.order_id,
+        suborder_id=suborder.id,
+        from_status=suborder.status,
+        to_status="shipped",
+        note="shipped",
+    )
     suborder.status = "shipped"
     suborder.shipped_at = utcnow()
     suborder.tracking_code = tracking_code[:80] or None
@@ -287,6 +348,14 @@ async def confirm_delivery(session: AsyncSession, suborder_id: uuid.UUID, custom
         raise ApiError(404, "not_found", "Order not found")
     if suborder.status != "shipped":
         raise ApiError(409, "invalid_state", "Only shipped orders can be confirmed")
+    record_status(
+        session,
+        order_id=order.id,
+        suborder_id=suborder.id,
+        from_status=suborder.status,
+        to_status="delivered",
+        note="delivery confirmed",
+    )
     suborder.status = "delivered"
     suborder.delivered_at = utcnow()
     await _refresh_order_status(session, order.id)
@@ -387,8 +456,24 @@ async def decide_return(
             description="Commission returned on refund",
         )
     )
+    refund_lines = [
+        LineInput(seller_payable_code(suborder.store_id), "debit", item.line_total_cents - commission_reversal),
+        LineInput(PLATFORM_CASH, "credit", item.line_total_cents),
+    ]
+    if commission_reversal > 0:
+        refund_lines.append(LineInput(PLATFORM_COMMISSION, "debit", commission_reversal))
+    await post_transaction(
+        session,
+        kind="refund",
+        currency=order.currency,
+        order_id=order.id,
+        suborder_id=suborder.id,
+        store_id=suborder.store_id,
+        lines=refund_lines,
+        memo="Return refund",
+    )
 
-    # Put the stock back.
+    # Put the stock back and record the inventory movement.
     if item.variant_id is not None:
         await session.execute(
             update(ProductVariant)
@@ -400,6 +485,19 @@ async def decide_return(
             update(Product)
             .where(Product.id == item.product_id)
             .values(stock_quantity=Product.stock_quantity + item.quantity)
+        )
+
+    if item.product_id is not None:
+        record_movement(
+            session,
+            store_id=suborder.store_id,
+            product_id=item.product_id,
+            variant_id=item.variant_id,
+            order_id=order.id,
+            order_item_id=item.id,
+            movement_type="return",
+            quantity_delta=item.quantity,
+            reason="return refunded",
         )
 
     request.status = "refunded"
@@ -424,6 +522,7 @@ async def _refresh_suborder_refund_state(session: AsyncSession, suborder_id: uui
     suborder = await session.get(Suborder, suborder_id)
     if suborder is None:
         return
+    previous = suborder.status
     items = list((await session.execute(select(OrderItem).where(OrderItem.suborder_id == suborder_id))).scalars())
     refunded_ids = set(
         (
@@ -436,35 +535,55 @@ async def _refresh_suborder_refund_state(session: AsyncSession, suborder_id: uui
         ).scalars()
     )
     refunded_items = [item for item in items if item.id in refunded_ids]
+    new_status = previous
     if refunded_items and len(refunded_items) == len(items):
-        suborder.status = "refunded"
+        new_status = "refunded"
     elif refunded_items:
-        suborder.status = "partially_refunded"
+        new_status = "partially_refunded"
+    if new_status != previous:
+        suborder.status = new_status
+        record_status(
+            session,
+            order_id=suborder.order_id,
+            suborder_id=suborder.id,
+            from_status=previous,
+            to_status=new_status,
+            note="return decision",
+        )
 
 
 async def _refresh_order_status(session: AsyncSession, order_id: uuid.UUID) -> None:
     order = await session.get(Order, order_id)
     if order is None:
         return
+    previous = order.status
     statuses = [
         suborder.status
         for suborder in (await session.execute(select(Suborder).where(Suborder.order_id == order_id))).scalars()
     ]
     if not statuses:
         return
+    new_status = previous
     if all(status in ("refunded", "cancelled") for status in statuses):
-        order.status = "refunded"
-        return
-    if any(status in ("refunded", "partially_refunded") for status in statuses):
-        order.status = "partially_refunded"
-        return
-    if all(status == "delivered" for status in statuses):
-        order.status = "delivered"
+        new_status = "refunded"
+    elif any(status in ("refunded", "partially_refunded") for status in statuses):
+        new_status = "partially_refunded"
+    elif all(status == "delivered" for status in statuses):
+        new_status = "delivered"
     elif all(status in ("shipped", "delivered") for status in statuses):
-        order.status = "shipped"
+        new_status = "shipped"
     elif any(status in ("shipped", "delivered") for status in statuses):
-        order.status = "partially_shipped"
+        new_status = "partially_shipped"
     elif all(status == PAID for status in statuses):
-        order.status = PAID
+        new_status = PAID
     elif all(status == "pending_payment" for status in statuses):
-        order.status = "pending_payment"
+        new_status = "pending_payment"
+    if new_status != previous:
+        order.status = new_status
+        record_status(
+            session,
+            order_id=order.id,
+            from_status=previous,
+            to_status=new_status,
+            note="aggregated from suborders",
+        )

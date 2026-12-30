@@ -25,6 +25,8 @@ from app.modules.audit import models as _audit_models  # noqa: F401 - import reg
 from app.modules.cart import models as _cart_models  # noqa: F401
 from app.modules.catalog import models as _catalog_models  # noqa: F401
 from app.modules.identity import models as _identity_models  # noqa: F401
+from app.modules.inventory import models as _inventory_models  # noqa: F401
+from app.modules.ledger import models as _ledger_models  # noqa: F401
 from app.modules.media import models as _media_models  # noqa: F401
 from app.modules.notifications import models as _notifications_models  # noqa: F401
 from app.modules.orders import models as _orders_models  # noqa: F401

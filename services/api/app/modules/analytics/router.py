@@ -74,9 +74,7 @@ async def seller_analytics(
         entry
         for entry in (
             await session.execute(
-                select(LedgerEntry)
-                .where(LedgerEntry.store_id == store_id)
-                .order_by(LedgerEntry.created_at.asc())
+                select(LedgerEntry).where(LedgerEntry.store_id == store_id).order_by(LedgerEntry.created_at.asc())
             )
         )
         .scalars()

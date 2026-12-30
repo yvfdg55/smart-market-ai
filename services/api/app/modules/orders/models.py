@@ -8,8 +8,10 @@ from datetime import datetime
 from sqlalchemy import (
     JSON,
     BigInteger,
+    CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -24,6 +26,14 @@ from app.core.db import Base
 
 class Order(Base):
     __tablename__ = "orders"
+    __table_args__ = (
+        CheckConstraint("subtotal_cents >= 0", name="ck_orders_subtotal_nonnegative"),
+        CheckConstraint("shipping_cents >= 0", name="ck_orders_shipping_nonnegative"),
+        CheckConstraint("total_cents >= 0", name="ck_orders_total_nonnegative"),
+        CheckConstraint("total_cents = subtotal_cents + shipping_cents", name="ck_orders_total_consistent"),
+        Index("ix_orders_customer_created", "customer_id", "created_at"),
+        Index("ix_orders_status_created", "status", "created_at"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     customer_id: Mapped[uuid.UUID] = mapped_column(
@@ -47,6 +57,16 @@ class Order(Base):
 
 class Suborder(Base):
     __tablename__ = "suborders"
+    __table_args__ = (
+        CheckConstraint("subtotal_cents >= 0", name="ck_suborders_subtotal_nonnegative"),
+        CheckConstraint("shipping_cents >= 0", name="ck_suborders_shipping_nonnegative"),
+        CheckConstraint("commission_cents >= 0", name="ck_suborders_commission_nonnegative"),
+        CheckConstraint("seller_net_cents >= 0", name="ck_suborders_seller_net_nonnegative"),
+        CheckConstraint(
+            "commission_rate_bps >= 0 AND commission_rate_bps <= 10000", name="ck_suborders_commission_rate_range"
+        ),
+        Index("ix_suborders_store_status", "store_id", "status"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     order_id: Mapped[uuid.UUID] = mapped_column(
@@ -70,6 +90,11 @@ class Suborder(Base):
 
 class OrderItem(Base):
     __tablename__ = "order_items"
+    __table_args__ = (
+        CheckConstraint("unit_price_cents >= 0", name="ck_order_items_unit_price_nonnegative"),
+        CheckConstraint("quantity > 0", name="ck_order_items_quantity_positive"),
+        CheckConstraint("line_total_cents = unit_price_cents * quantity", name="ck_order_items_line_consistent"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     suborder_id: Mapped[uuid.UUID] = mapped_column(
@@ -78,9 +103,7 @@ class OrderItem(Base):
     product_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("products.id", ondelete="SET NULL"), index=True
     )
-    variant_id: Mapped[uuid.UUID | None] = mapped_column(
-        Uuid, ForeignKey("product_variants.id", ondelete="SET NULL")
-    )
+    variant_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("product_variants.id", ondelete="SET NULL"))
     name_ar: Mapped[str] = mapped_column(String(200), nullable=False)
     name_en: Mapped[str] = mapped_column(String(200), nullable=False)
     unit_price_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
@@ -91,6 +114,10 @@ class OrderItem(Base):
 
 class Payment(Base):
     __tablename__ = "payments"
+    __table_args__ = (
+        CheckConstraint("amount_cents > 0", name="ck_payments_amount_positive"),
+        Index("ix_payments_order_status", "order_id", "status"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     order_id: Mapped[uuid.UUID] = mapped_column(
@@ -107,11 +134,13 @@ class Payment(Base):
 
 class LedgerEntry(Base):
     __tablename__ = "ledger_entries"
+    __table_args__ = (
+        Index("ix_ledger_entries_store_created", "store_id", "created_at"),
+        Index("ix_ledger_entries_order_id", "order_id"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
-    store_id: Mapped[uuid.UUID | None] = mapped_column(
-        Uuid, ForeignKey("stores.id", ondelete="RESTRICT"), index=True
-    )
+    store_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("stores.id", ondelete="RESTRICT"), index=True)
     order_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("orders.id", ondelete="SET NULL"))
     suborder_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("suborders.id", ondelete="SET NULL"))
     entry_type: Mapped[str] = mapped_column(String(24), nullable=False)
@@ -148,9 +177,7 @@ class IdempotencyRecord(Base):
     """Stored response for a client-supplied Idempotency-Key."""
 
     __tablename__ = "idempotency_keys"
-    __table_args__ = (
-        UniqueConstraint("customer_id", "scope", "key", name="uq_idempotency_customer_scope_key"),
-    )
+    __table_args__ = (UniqueConstraint("customer_id", "scope", "key", name="uq_idempotency_customer_scope_key"),)
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     customer_id: Mapped[uuid.UUID] = mapped_column(

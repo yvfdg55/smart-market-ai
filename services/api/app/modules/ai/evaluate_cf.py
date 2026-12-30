@@ -69,12 +69,9 @@ def _rank(strategy: str, signals: list[str], pairs: dict[tuple[str, str], float]
                 profile[index] += value
         norm = sum(value * value for value in profile) ** 0.5 or 1.0
         profile = [value / norm for value in profile]
-        content_scores = {
-            candidate: cosine_similarity(profile, EMBEDDINGS[candidate]) for candidate in candidates
-        }
+        content_scores = {candidate: cosine_similarity(profile, EMBEDDINGS[candidate]) for candidate in candidates}
         collab_scores = {
-            candidate: sum(pairs.get((signal, candidate), 0.0) for signal in signals)
-            for candidate in candidates
+            candidate: sum(pairs.get((signal, candidate), 0.0) for signal in signals) for candidate in candidates
         }
         peak_content = max(content_scores.values()) or 1.0
         peak_collab = max(collab_scores.values()) or 1.0
@@ -121,10 +118,7 @@ def evaluate(strategy: str, dataset: list[tuple[list[str], str]]) -> dict[str, f
 
 def main() -> None:
     dataset = _synthetic_users()
-    report = {
-        strategy: evaluate(strategy, dataset)
-        for strategy in ("popular", "content", "collaborative", "hybrid")
-    }
+    report = {strategy: evaluate(strategy, dataset) for strategy in ("popular", "content", "collaborative", "hybrid")}
     print(json.dumps(report, ensure_ascii=False, indent=2))
 
 

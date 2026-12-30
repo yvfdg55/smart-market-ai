@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, Text, UniqueConstraint, Uuid, func
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, Text, UniqueConstraint, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -15,6 +15,8 @@ class ProductReview(Base):
     __tablename__ = "product_reviews"
     __table_args__ = (
         UniqueConstraint("product_id", "customer_id", name="uq_product_reviews_product_customer"),
+        CheckConstraint("rating >= 1 AND rating <= 5", name="ck_product_reviews_rating_range"),
+        Index("ix_product_reviews_product_created", "product_id", "created_at"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)

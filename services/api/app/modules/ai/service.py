@@ -118,9 +118,7 @@ async def _scored_pg(
     exclude_ids: list[uuid.UUID] | None,
     limit: int,
 ) -> list[tuple[uuid.UUID, float]]:
-    clauses, params = _filter_clauses(
-        category_id=category_id, store_id=store_id, exclude_ids=exclude_ids
-    )
+    clauses, params = _filter_clauses(category_id=category_id, store_id=store_id, exclude_ids=exclude_ids)
     params.update({"qvec": _vector_literal(vector), "limit": limit})
     statement = text(
         "SELECT pe.product_id, 1 - (pe.embedding <=> CAST(:qvec AS vector)) AS score "
@@ -147,17 +145,17 @@ async def _scored_python(
     if store_id is not None:
         conditions.append(Product.store_id == store_id)
     rows = (
-        await session.execute(
-            select(ProductEmbedding)
-            .join(Product, Product.id == ProductEmbedding.product_id)
-            .where(*conditions)
+        (
+            await session.execute(
+                select(ProductEmbedding).join(Product, Product.id == ProductEmbedding.product_id).where(*conditions)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     excluded = set(exclude_ids or [])
     scored = [
-        (row.product_id, cosine_similarity(vector, row.embedding))
-        for row in rows
-        if row.product_id not in excluded
+        (row.product_id, cosine_similarity(vector, row.embedding)) for row in rows if row.product_id not in excluded
     ]
     scored.sort(key=lambda pair: pair[1], reverse=True)
     return scored[:limit]
@@ -235,9 +233,7 @@ async def keyword_search(
         conditions.append(Product.category_id == category_id)
     if store_id is not None:
         conditions.append(Product.store_id == store_id)
-    rows = await session.execute(
-        select(Product).where(*conditions).order_by(Product.created_at.desc()).limit(limit)
-    )
+    rows = await session.execute(select(Product).where(*conditions).order_by(Product.created_at.desc()).limit(limit))
     return list(rows.scalars())
 
 
@@ -258,25 +254,17 @@ async def _scored_search(
     limit: int = 20,
 ) -> list[tuple[Product, float]]:
     if mode == "keyword":
-        matches = await keyword_search(
-            session, query, category_id=category_id, store_id=store_id, limit=limit
-        )
+        matches = await keyword_search(session, query, category_id=category_id, store_id=store_id, limit=limit)
         return [(product, _overlap(_tokens(query), product)) for product in matches]
 
     if mode == "semantic":
-        return await semantic_search(
-            session, query, category_id=category_id, store_id=store_id, limit=limit
-        )
+        return await semantic_search(session, query, category_id=category_id, store_id=store_id, limit=limit)
 
     # Hybrid: semantic similarity plus lexical overlap, each covering the
     # other's blind spot (typos vs exact tokens).
     candidate_limit = min(max(limit * 5, 50), 200)
-    semantic = await semantic_search(
-        session, query, category_id=category_id, store_id=store_id, limit=candidate_limit
-    )
-    lexical = await keyword_search(
-        session, query, category_id=category_id, store_id=store_id, limit=candidate_limit
-    )
+    semantic = await semantic_search(session, query, category_id=category_id, store_id=store_id, limit=candidate_limit)
+    lexical = await keyword_search(session, query, category_id=category_id, store_id=store_id, limit=candidate_limit)
     query_tokens = _tokens(query)
     scores: dict[uuid.UUID, float] = {product.id: 0.7 * score for product, score in semantic}
     for product in lexical:
@@ -298,14 +286,10 @@ async def search_products(
     limit: int = 20,
 ) -> list[tuple[Product, float]]:
     if sort == "relevance":
-        return await _scored_search(
-            session, query, mode=mode, category_id=category_id, store_id=store_id, limit=limit
-        )
+        return await _scored_search(session, query, mode=mode, category_id=category_id, store_id=store_id, limit=limit)
     # Sorting by field applies to the best 100 relevance candidates so the
     # ranking remains bounded; ties keep relevance order.
-    candidates = await _scored_search(
-        session, query, mode=mode, category_id=category_id, store_id=store_id, limit=100
-    )
+    candidates = await _scored_search(session, query, mode=mode, category_id=category_id, store_id=store_id, limit=100)
     if sort == "price_asc":
         candidates.sort(key=lambda pair: (pair[0].price_cents, -pair[1]))
     elif sort == "price_desc":
@@ -435,17 +419,11 @@ async def collaborative_scores(
     peak = max(scored.values()) or 1.0
     excluded = set(exclude_ids or [])
     ordered = sorted(scored.items(), key=lambda pair: pair[1], reverse=True)[: max(limit * 3, limit)]
-    candidates = [
-        (candidate, value / peak) for candidate, value in ordered if candidate not in excluded
-    ]
+    candidates = [(candidate, value / peak) for candidate, value in ordered if candidate not in excluded]
     ids = [candidate for candidate, _ in candidates]
     if not ids:
         return []
-    rows = (
-        await session.execute(
-            select(Product).where(Product.id.in_(ids), Product.status == "published")
-        )
-    ).scalars()
+    rows = (await session.execute(select(Product).where(Product.id.in_(ids), Product.status == "published"))).scalars()
     by_id = {product.id: product for product in rows}
     results: list[tuple[Product, float]] = []
     for candidate, score in candidates:
@@ -483,9 +461,7 @@ async def recommend_for_customer(
     )
     cart_ids = (
         await session.execute(
-            select(CartItem.product_id)
-            .join(Cart, Cart.id == CartItem.cart_id)
-            .where(Cart.customer_id == customer_id)
+            select(CartItem.product_id).join(Cart, Cart.id == CartItem.cart_id).where(Cart.customer_id == customer_id)
         )
     ).scalars()
     signal_ids.update(cart_ids)
@@ -514,9 +490,7 @@ async def recommend_for_customer(
         vectors = (
             (
                 await session.execute(
-                    select(ProductEmbedding.embedding).where(
-                        ProductEmbedding.product_id.in_(list(signal_ids))
-                    )
+                    select(ProductEmbedding.embedding).where(ProductEmbedding.product_id.in_(list(signal_ids)))
                 )
             )
             .scalars()
@@ -545,9 +519,7 @@ async def recommend_for_customer(
     collab_results: list[tuple[Product, float]] = []
     if strategy in ("collaborative", "hybrid"):
         seed = order_ids or signal_ids
-        collab_results = await collaborative_scores(
-            session, seed, exclude_ids=list(signal_ids), limit=limit * 2
-        )
+        collab_results = await collaborative_scores(session, seed, exclude_ids=list(signal_ids), limit=limit * 2)
 
     if strategy == "content":
         merged = [(product, score, "content") for product, score in content_results]
@@ -556,13 +528,11 @@ async def recommend_for_customer(
     else:
         merged_by_id: dict[uuid.UUID, dict[str, Any]] = {}
         for product, score in content_results:
-            merged_by_id.setdefault(product.id, {"product": product, "content": None, "collab": None})[
-                "content"
-            ] = score
+            merged_by_id.setdefault(product.id, {"product": product, "content": None, "collab": None})["content"] = (
+                score
+            )
         for product, score in collab_results:
-            merged_by_id.setdefault(product.id, {"product": product, "content": None, "collab": None})[
-                "collab"
-            ] = score
+            merged_by_id.setdefault(product.id, {"product": product, "content": None, "collab": None})["collab"] = score
         merged = []
         for entry in merged_by_id.values():
             has_content = entry["content"] is not None
@@ -590,17 +560,13 @@ async def recommend_for_customer(
 # Kept importable for callers that refresh a vector in bulk after renames.
 async def touch_embeddings_for_store(session: AsyncSession, store_id: uuid.UUID) -> int:
     products = (
-        await session.execute(
-            select(Product).where(Product.store_id == store_id, Product.status == "published")
-        )
+        await session.execute(select(Product).where(Product.store_id == store_id, Product.status == "published"))
     ).scalars()
     count = 0
     for product in products:
         await upsert_product_embedding(session, product)
         count += 1
     await session.execute(
-        update(ProductEmbedding)
-        .where(ProductEmbedding.store_id == store_id)
-        .values(updated_at=utcnow())
+        update(ProductEmbedding).where(ProductEmbedding.store_id == store_id).values(updated_at=utcnow())
     )
     return count

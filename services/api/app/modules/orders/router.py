@@ -39,16 +39,12 @@ DB = Annotated[AsyncSession, Depends(get_db)]
 async def order_out(session: AsyncSession, order: Order) -> OrderOut:
     suborders = list(
         (
-            await session.execute(
-                select(Suborder).where(Suborder.order_id == order.id).order_by(Suborder.created_at)
-            )
+            await session.execute(select(Suborder).where(Suborder.order_id == order.id).order_by(Suborder.created_at))
         ).scalars()
     )
     sub_out: list[SuborderOut] = []
     for suborder in suborders:
-        items = list(
-            (await session.execute(select(OrderItem).where(OrderItem.suborder_id == suborder.id))).scalars()
-        )
+        items = list((await session.execute(select(OrderItem).where(OrderItem.suborder_id == suborder.id))).scalars())
         payload = SuborderOut.model_validate(suborder)
         payload.items = [OrderItemOut.model_validate(item) for item in items]
         sub_out.append(payload)
@@ -190,9 +186,7 @@ async def list_my_returns(
     session: DB,
 ) -> list[ReturnRequest]:
     result = await session.execute(
-        select(ReturnRequest)
-        .where(ReturnRequest.customer_id == auth.user.id)
-        .order_by(ReturnRequest.created_at.desc())
+        select(ReturnRequest).where(ReturnRequest.customer_id == auth.user.id).order_by(ReturnRequest.created_at.desc())
     )
     return list(result.scalars().all())
 
@@ -261,6 +255,7 @@ async def request_return(
 
 # --- Seller -----------------------------------------------------------------
 
+
 @seller_router.get("/suborders", response_model=list[SuborderOut])
 async def list_store_suborders(
     auth: Annotated[AuthContext, Depends(require_capability(Capability.SELLER_ORDER_READ))],
@@ -276,9 +271,7 @@ async def list_store_suborders(
     )
     result: list[SuborderOut] = []
     for suborder in suborders:
-        items = list(
-            (await session.execute(select(OrderItem).where(OrderItem.suborder_id == suborder.id))).scalars()
-        )
+        items = list((await session.execute(select(OrderItem).where(OrderItem.suborder_id == suborder.id))).scalars())
         payload = SuborderOut.model_validate(suborder)
         payload.items = [OrderItemOut.model_validate(item) for item in items]
         result.append(payload)
@@ -355,9 +348,7 @@ async def decide_return(
     auth: Annotated[AuthContext, Depends(require_capability(Capability.SELLER_RETURN_MANAGE))],
     session: DB,
 ) -> ReturnRequest:
-    request = await service.decide_return(
-        session, return_id, _require_store(auth), payload.decision, auth.user.id
-    )
+    request = await service.decide_return(session, return_id, _require_store(auth), payload.decision, auth.user.id)
     await record_audit(
         session,
         action=f"return.{payload.decision}d",

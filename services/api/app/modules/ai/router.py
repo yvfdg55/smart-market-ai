@@ -72,7 +72,7 @@ async def recommendations(
                 reason=reason,
             )
             for product, score, reason in rows
-        ]
+        ],
     )
 
 

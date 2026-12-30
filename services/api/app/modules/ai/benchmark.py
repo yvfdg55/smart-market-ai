@@ -51,9 +51,7 @@ def _catalog(size: int = 2000) -> list[str]:
         en_noun = EN_NOUNS[index % len(EN_NOUNS)]
         adj = rng.choice(ADJECTIVES)
         en_adj = rng.choice(EN_ADJ)
-        texts.append(
-            f"{noun} {adj} {noun} {adj} إصدار {index % 97} {en_adj} {en_noun} model {index}"
-        )
+        texts.append(f"{noun} {adj} {noun} {adj} إصدار {index % 97} {en_adj} {en_noun} model {index}")
     return texts
 
 

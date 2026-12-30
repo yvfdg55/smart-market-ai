@@ -33,6 +33,8 @@ from app.modules.health.router import router as health_router
 from app.modules.identity.router import router as identity_router
 from app.modules.insights.router import admin_router as insights_admin_router
 from app.modules.insights.router import seller_router as insights_seller_router
+from app.modules.inventory import models as _inventory_models  # noqa: F401 - registers tables
+from app.modules.ledger import models as _ledger_models  # noqa: F401 - registers tables
 from app.modules.media.router import router as media_router
 from app.modules.models.router import router as models_router
 from app.modules.notifications.router import router as notifications_router

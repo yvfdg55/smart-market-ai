@@ -289,9 +289,7 @@ async def list_refunds(
     session: DB,
     limit: int = Query(default=100, ge=1, le=200),
 ) -> list[ReturnRequest]:
-    result = await session.execute(
-        select(ReturnRequest).order_by(ReturnRequest.created_at.desc()).limit(limit)
-    )
+    result = await session.execute(select(ReturnRequest).order_by(ReturnRequest.created_at.desc()).limit(limit))
     return list(result.scalars().all())
 
 
@@ -417,9 +415,7 @@ async def security_summary(
 ) -> SecuritySummaryOut:
     now = utcnow()
     sessions = (await session.execute(select(UserSession))).scalars().all()
-    active_sessions = sum(
-        1 for row in sessions if row.revoked_at is None and ensure_utc(row.expires_at) > now
-    )
+    active_sessions = sum(1 for row in sessions if row.revoked_at is None and ensure_utc(row.expires_at) > now)
 
     events = (await session.execute(select(AuditEvent).order_by(AuditEvent.occurred_at.desc()))).scalars().all()
     since = now - timedelta(hours=24)

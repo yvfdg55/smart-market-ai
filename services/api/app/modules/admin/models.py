@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, Uuid, func
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -13,6 +13,12 @@ from app.core.db import Base
 
 class PlatformSetting(Base):
     __tablename__ = "platform_settings"
+    __table_args__ = (
+        CheckConstraint(
+            "commission_rate_bps >= 0 AND commission_rate_bps <= 10000",
+            name="ck_platform_settings_commission_range",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
     commission_rate_bps: Mapped[int] = mapped_column(Integer, nullable=False, default=500)

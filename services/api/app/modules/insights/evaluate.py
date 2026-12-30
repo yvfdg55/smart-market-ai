@@ -30,9 +30,7 @@ def evaluate_forecast() -> dict[str, float]:
     train_days = 200 - horizon
     train_history = {day: value for day, value in history.items() if (day - start).days < train_days}
     cutoff = start + timedelta(days=train_days - 1)
-    actuals = [
-        history.get(cutoff + timedelta(days=offset), 0) for offset in range(1, horizon + 1)
-    ]
+    actuals = [history.get(cutoff + timedelta(days=offset), 0) for offset in range(1, horizon + 1)]
     blend = service.forecast_series(train_history, cutoff, horizon)
 
     def _naive() -> list[float]:

@@ -125,9 +125,7 @@ async def request_email_verification(request: Request, auth: AuthDep, session: D
 
 
 @router.post("/password/reset/request", status_code=202, response_model=StatusResponse)
-async def request_password_reset(
-    payload: PasswordResetRequestIn, request: Request, session: DB
-) -> StatusResponse:
+async def request_password_reset(payload: PasswordResetRequestIn, request: Request, session: DB) -> StatusResponse:
     if not await rate_limit.check("password_reset", request, extra=payload.email):
         raise ApiError(429, "rate_limited", "Too many attempts, try again later")
     user = await service.get_user_by_email(session, payload.email)
@@ -148,9 +146,7 @@ async def request_password_reset(
 
 
 @router.post("/password/reset/confirm", response_model=StatusResponse)
-async def confirm_password_reset(
-    payload: PasswordResetConfirmIn, request: Request, session: DB
-) -> StatusResponse:
+async def confirm_password_reset(payload: PasswordResetConfirmIn, request: Request, session: DB) -> StatusResponse:
     if not await rate_limit.check("password_reset_confirm", request):
         raise ApiError(429, "rate_limited", "Too many attempts, try again later")
     try:
@@ -311,10 +307,7 @@ async def update_profile(payload: ProfileUpdate, auth: AuthDep, session: DB) -> 
 @router.get("/sessions", response_model=list[SessionOut])
 async def list_sessions(auth: AuthDep, session: DB) -> list[SessionOut]:
     rows = await service.list_sessions(session, auth.user.id)
-    return [
-        SessionOut.model_validate(row).model_copy(update={"current": row.id == auth.session.id})
-        for row in rows
-    ]
+    return [SessionOut.model_validate(row).model_copy(update={"current": row.id == auth.session.id}) for row in rows]
 
 
 @router.delete("/sessions/{session_id}", response_model=StatusResponse)
@@ -384,4 +377,3 @@ async def mfa_activate(payload: MfaActivateRequest, auth: AuthDep, session: DB) 
         request=None,
     )
     return StatusResponse()
-

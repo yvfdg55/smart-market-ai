@@ -135,7 +135,5 @@ async def fraud_signals_endpoint(
     threshold: int = Query(default=50, ge=10, le=100),
     limit: int = Query(default=50, ge=1, le=200),
 ) -> FraudSignalsOut:
-    result = await service.fraud_signals(
-        session, lookback_days=lookback_days, threshold=threshold, limit=limit
-    )
+    result = await service.fraud_signals(session, lookback_days=lookback_days, threshold=threshold, limit=limit)
     return FraudSignalsOut.model_validate(result)

@@ -46,9 +46,7 @@ async def add_to_wishlist(
     if product is None or product.status != "published":
         raise ApiError(404, "not_found", "Product not found")
     existing = await session.execute(
-        select(WishlistItem.id).where(
-            WishlistItem.customer_id == auth.user.id, WishlistItem.product_id == product_id
-        )
+        select(WishlistItem.id).where(WishlistItem.customer_id == auth.user.id, WishlistItem.product_id == product_id)
     )
     if existing.scalar_one_or_none() is None:
         session.add(WishlistItem(customer_id=auth.user.id, product_id=product_id))
@@ -63,9 +61,7 @@ async def remove_from_wishlist(
     session: DB,
 ) -> dict[str, str]:
     row = await session.execute(
-        select(WishlistItem).where(
-            WishlistItem.customer_id == auth.user.id, WishlistItem.product_id == product_id
-        )
+        select(WishlistItem).where(WishlistItem.customer_id == auth.user.id, WishlistItem.product_id == product_id)
     )
     item = row.scalar_one_or_none()
     if item is not None:

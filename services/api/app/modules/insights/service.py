@@ -61,8 +61,7 @@ def forecast_series(history: dict[date, int], today: date, days: int) -> list[fl
         day = today - timedelta(days=offset)
         weekday_values[day.weekday()].append(history.get(day, 0))
     weekday_average = {
-        weekday: (sum(values) / len(values) if values else 0.0)
-        for weekday, values in weekday_values.items()
+        weekday: (sum(values) / len(values) if values else 0.0) for weekday, values in weekday_values.items()
     }
     forecast: list[float] = []
     for offset in range(1, days + 1):
@@ -86,9 +85,7 @@ async def seller_forecast(
     history = await _store_sales_history(session, store_id, start)
     products = list(
         (
-            await session.execute(
-                select(Product).where(Product.store_id == store_id, Product.status != "archived")
-            )
+            await session.execute(select(Product).where(Product.store_id == store_id, Product.status != "archived"))
         ).scalars()
     )
 
@@ -150,9 +147,7 @@ async def inventory_alerts(session: AsyncSession, store_id: uuid.UUID) -> list[d
     history = await _store_sales_history(session, store_id, start)
     products = list(
         (
-            await session.execute(
-                select(Product).where(Product.store_id == store_id, Product.status != "archived")
-            )
+            await session.execute(select(Product).where(Product.store_id == store_id, Product.status != "archived"))
         ).scalars()
     )
     alerts: list[dict[str, Any]] = []
@@ -168,9 +163,7 @@ async def inventory_alerts(session: AsyncSession, store_id: uuid.UUID) -> list[d
             suggested_reorder = max(1, int(round(avg_daily * LEAD_TIME_DAYS)))
         elif avg_daily > 0 and days_of_cover is not None and days_of_cover < LOW_COVER_DAYS:
             reason, severity = "stockout_risk", "high"
-            suggested_reorder = max(
-                1, int(round(avg_daily * LEAD_TIME_DAYS)) - product.stock_quantity
-            )
+            suggested_reorder = max(1, int(round(avg_daily * LEAD_TIME_DAYS)) - product.stock_quantity)
         elif product.stock_quantity > 0 and units_30 == 0:
             reason, severity = "dead_stock", "medium"
         elif avg_daily > 0 and days_of_cover is not None and days_of_cover > HIGH_COVER_DAYS:
@@ -206,11 +199,7 @@ async def _market_medians(session: AsyncSession) -> dict[uuid.UUID, int]:
     for category_id, price_cents in rows.all():
         if category_id is not None:
             prices[category_id].append(int(price_cents))
-    return {
-        category_id: int(statistics.median(values))
-        for category_id, values in prices.items()
-        if len(values) >= 2
-    }
+    return {category_id: int(statistics.median(values)) for category_id, values in prices.items() if len(values) >= 2}
 
 
 def _clamp_price(price_cents: int, target_cents: int) -> int:
@@ -226,20 +215,14 @@ async def pricing_suggestions(session: AsyncSession, store_id: uuid.UUID) -> lis
     market_medians = await _market_medians(session)
     products = list(
         (
-            await session.execute(
-                select(Product).where(Product.store_id == store_id, Product.status == "published")
-            )
+            await session.execute(select(Product).where(Product.store_id == store_id, Product.status == "published"))
         ).scalars()
     )
     suggestions: list[dict[str, Any]] = []
     for product in products:
         series = history.get(product.id, {})
-        units_last_14 = sum(
-            series.get(today - timedelta(days=offset), 0) for offset in range(14)
-        )
-        units_prev_14 = sum(
-            series.get(today - timedelta(days=offset), 0) for offset in range(14, 28)
-        )
+        units_last_14 = sum(series.get(today - timedelta(days=offset), 0) for offset in range(14))
+        units_prev_14 = sum(series.get(today - timedelta(days=offset), 0) for offset in range(14, 28))
         units_30 = units_last_14 + units_prev_14
         avg_daily = units_30 / 30
         days_of_cover = round(product.stock_quantity / avg_daily, 1) if avg_daily > 0 else None
@@ -249,9 +232,7 @@ async def pricing_suggestions(session: AsyncSession, store_id: uuid.UUID) -> lis
             momentum = 1.0
         else:
             momentum = 0.0
-        market_median = (
-            market_medians.get(product.category_id) if product.category_id is not None else None
-        )
+        market_median = market_medians.get(product.category_id) if product.category_id is not None else None
 
         action = "keep"
         reason = "no_signal"
@@ -315,19 +296,14 @@ async def fraud_signals(
 
     orders = [
         order
-        for order in (
-            await session.execute(select(Order).where(Order.status != "pending_payment"))
-        ).scalars()
+        for order in (await session.execute(select(Order).where(Order.status != "pending_payment"))).scalars()
         if ensure_utc(order.created_at) >= since
     ]
     if not orders:
         return {"method": "rules_v1", "threshold": threshold, "scanned_orders": 0, "flagged": []}
 
     customer_ids = {order.customer_id for order in orders}
-    users = {
-        user.id: user
-        for user in (await session.execute(select(User).where(User.id.in_(customer_ids)))).scalars()
-    }
+    users = {user.id: user for user in (await session.execute(select(User).where(User.id.in_(customer_ids)))).scalars()}
     all_orders: dict[uuid.UUID, list[Order]] = defaultdict(list)
     for order in (await session.execute(select(Order).where(Order.customer_id.in_(customer_ids)))).scalars():
         all_orders[order.customer_id].append(order)
@@ -335,9 +311,7 @@ async def fraud_signals(
     returns = [
         request
         for request in (
-            await session.execute(
-                select(ReturnRequest).where(ReturnRequest.customer_id.in_(customer_ids))
-            )
+            await session.execute(select(ReturnRequest).where(ReturnRequest.customer_id.in_(customer_ids)))
         ).scalars()
         if ensure_utc(request.created_at) >= since
     ]
@@ -372,9 +346,10 @@ async def fraud_signals(
         if len(recent_returns) >= 3:
             score += 25
             reasons.append("repeated_returns")
-        if account_age_hours < 24 * 7 and len(
-            [item for item in customer_orders if ensure_utc(item.created_at) >= now - timedelta(days=1)]
-        ) >= 5:
+        if (
+            account_age_hours < 24 * 7
+            and len([item for item in customer_orders if ensure_utc(item.created_at) >= now - timedelta(days=1)]) >= 5
+        ):
             score += 20
             reasons.append("order_velocity")
 

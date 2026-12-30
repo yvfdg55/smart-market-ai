@@ -72,15 +72,11 @@ async def create_address(
     session: DB,
 ) -> Address:
     count = (
-        await session.execute(
-            select(func.count()).select_from(Address).where(Address.customer_id == auth.user.id)
-        )
+        await session.execute(select(func.count()).select_from(Address).where(Address.customer_id == auth.user.id))
     ).scalar_one()
     is_default = payload.is_default or count == 0
     if is_default:
-        await session.execute(
-            update(Address).where(Address.customer_id == auth.user.id).values(is_default=False)
-        )
+        await session.execute(update(Address).where(Address.customer_id == auth.user.id).values(is_default=False))
     address = Address(
         customer_id=auth.user.id,
         label=payload.label,
