@@ -25,6 +25,7 @@ from app.modules.ledger.service import (
 from app.modules.notifications.service import notify
 from app.modules.orders.models import LedgerEntry, Order, OrderItem, Payment, ReturnRequest, Suborder
 from app.modules.orders.payments import get_provider
+from app.modules.promotions.service import quote_coupon, redeem_coupon
 from app.modules.stores.models import Store
 
 PAID = "paid"
@@ -52,6 +53,7 @@ async def checkout(
     ship_city: str,
     ship_country: str = "EG",
     ship_notes: str = "",
+    coupon_code: str | None = None,
 ) -> Order:
     """Turn the customer's cart into one order split into per-store suborders."""
     settings = get_settings()
@@ -82,6 +84,10 @@ async def checkout(
         raise ApiError(409, "mixed_currencies", "All items in one order must share a currency")
     currency = currencies.pop() if currencies else settings.default_currency
 
+    quote = None
+    if coupon_code:
+        quote = await quote_coupon(session, code=coupon_code, customer_id=customer_id, lines=lines, currency=currency)
+
     by_store: dict[uuid.UUID, list[tuple[Product, ProductVariant | None, int, int]]] = defaultdict(list)
     for line in lines:
         by_store[line[0].store_id].append(line)
@@ -98,7 +104,10 @@ async def checkout(
         ship_notes=ship_notes,
         subtotal_cents=0,
         shipping_cents=0,
+        discount_cents=0,
         total_cents=0,
+        coupon_id=quote.coupon_id if quote is not None else None,
+        coupon_code=quote.code if quote is not None else None,
     )
     session.add(order)
     await session.flush()
@@ -109,16 +118,19 @@ async def checkout(
     for store_id, store_lines in by_store.items():
         subtotal = sum(unit * quantity for _, _, quantity, unit in store_lines)
         shipping = settings.flat_shipping_cents
-        commission = (subtotal * rate_bps + 5000) // 10000
+        store_discount = quote.per_store_discount.get(store_id, 0) if quote is not None else 0
+        discounted_subtotal = subtotal - store_discount
+        commission = (discounted_subtotal * rate_bps + 5000) // 10000
         suborder = Suborder(
             order_id=order.id,
             store_id=store_id,
             subtotal_cents=subtotal,
             shipping_cents=shipping,
+            discount_cents=store_discount,
             commission_rate_bps=rate_bps,
             commission_cents=commission,
-            seller_net_cents=subtotal + shipping - commission,
-            total_cents=subtotal + shipping,
+            seller_net_cents=discounted_subtotal + shipping - commission,
+            total_cents=discounted_subtotal + shipping,
             status="pending_payment",
         )
         session.add(suborder)
@@ -187,7 +199,16 @@ async def checkout(
 
     order.subtotal_cents = order_subtotal
     order.shipping_cents = order_shipping
-    order.total_cents = order_subtotal + order_shipping
+    order.discount_cents = quote.discount_cents if quote is not None else 0
+    order.total_cents = order_subtotal + order_shipping - order.discount_cents
+    if quote is not None:
+        await redeem_coupon(
+            session,
+            quote=quote,
+            customer_id=customer_id,
+            order_id=order.id,
+            currency=currency,
+        )
     record_status(session, order_id=order.id, from_status=None, to_status="pending_payment", note="checkout")
     for suborder in created_suborders:
         record_status(
@@ -248,7 +269,7 @@ async def pay_order(session: AsyncSession, order: Order) -> Order:
                 order_id=order.id,
                 suborder_id=suborder.id,
                 entry_type="sale",
-                amount_cents=suborder.subtotal_cents + suborder.shipping_cents,
+                amount_cents=suborder.total_cents,
                 currency=order.currency,
                 description="Order sale",
             )
@@ -432,15 +453,21 @@ async def decide_return(
     if item is None or suborder is None or order is None:
         raise ApiError(404, "not_found", "Order item not found")
 
-    # Refund the line and reverse the proportional commission.
-    commission_reversal = (item.line_total_cents * suborder.commission_rate_bps + 5000) // 10000
+    # Refund the line (after its share of any order discount) and reverse the proportional commission.
+    if suborder.discount_cents > 0 and suborder.subtotal_cents > 0:
+        refundable_line = (
+            item.line_total_cents * (suborder.subtotal_cents - suborder.discount_cents) // suborder.subtotal_cents
+        )
+    else:
+        refundable_line = item.line_total_cents
+    commission_reversal = (refundable_line * suborder.commission_rate_bps + 5000) // 10000
     session.add(
         LedgerEntry(
             store_id=suborder.store_id,
             order_id=order.id,
             suborder_id=suborder.id,
             entry_type="refund",
-            amount_cents=-item.line_total_cents,
+            amount_cents=-refundable_line,
             currency=order.currency,
             description="Customer refund",
         )
@@ -457,8 +484,8 @@ async def decide_return(
         )
     )
     refund_lines = [
-        LineInput(seller_payable_code(suborder.store_id), "debit", item.line_total_cents - commission_reversal),
-        LineInput(PLATFORM_CASH, "credit", item.line_total_cents),
+        LineInput(seller_payable_code(suborder.store_id), "debit", refundable_line - commission_reversal),
+        LineInput(PLATFORM_CASH, "credit", refundable_line),
     ]
     if commission_reversal > 0:
         refund_lines.append(LineInput(PLATFORM_COMMISSION, "debit", commission_reversal))

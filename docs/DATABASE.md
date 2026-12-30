@@ -132,14 +132,28 @@ erDiagram
 ### ح. الشحن والتسليم
 - لا مزوّد شحن خارجي: `suborders` تحمل `status` (paid→shipped→delivered)، `tracking_code`، `shipped_at`، `delivered_at` وسجلّها في `order_status_history`. التتبع الخارجي لا يُدّعى أنه يعمل بلا إنترنت. `shipping_cents` ثابت لكل متجر (`flat_shipping_cents`).
 
-### ط. الإشعارات والدعم
+### ط. الكوبونات والعروض
+| الجدول | الغرض | ملاحظات وقيود |
+|---|---|---|
+| `coupons` | كود خصم (ثابت أو نسبة %) بنطاق منصة أو متجر | CHECK النوع `fixed/percent`، قيمة > 0، نسبة 1..100، حد أدنى للطلب >= 0، اتساق `scope` مع `store_id`، ترتيب نافذة التفعيل، فريد `code` |
+| `promotions` | حملة مرتبطة بكوبون (واحد لكل كوبون) | فريد `coupon_id` |
+| `promotion_products` / `promotion_categories` | قصر الكوبون على منتجات/تصنيفات | مفاتيح مركبة مع `ON DELETE CASCADE` |
+| `coupon_redemptions` | سجل استخدام غير قابل للتعديل (مصدر عدّ الاستخدام) | فريد `(coupon_id, order_id)`، CHECK `discount_cents > 0`، فهرس `(coupon_id, customer_id)` |
+
+- **التسعير على الخادم فقط**: العميل يرسل الكود، والخادم يحسب الخصم من أسعار قاعدة البيانات وأسطر السلة المطابقة. `quote_coupon` يفحص التفعيل والنافذة الزمنية والعملة ونطاق المتجر وقيود المنتجات/التصنيفات والحد الأدنى وحد الاستخدام الكلي ولكل عميل.
+- **منع الاستخدام المفرط المتزامن**: صف الكوبون يُقفل (`SELECT … FOR UPDATE`) داخل معاملة الـ checkout والعداد يُقرأ من `coupon_redemptions`؛ لا تكرار بسبب قيد الفرادة `(coupon_id, order_id)`.
+- **توزيع الخصم**: يُوزَّع الخصم على الطلبات الفرعية بتناسب قيمة الأسطر المطابقة (الباقي لأكبر متجر)، والعمولة تُحسب على الصافي بعد الخصم، ويُسجَّل `discount_cents` و`coupon_id`/`coupon_code` في `orders` و`discount_cents` في `suborders` مع قيود اتساق `total = subtotal + shipping − discount` و`discount <= subtotal`.
+- **الاسترداد**: يعيد قيمة البند بعد حصته من الخصم (`line_total × (subtotal − discount) / subtotal`) وعكس العمولة عليها، فيتوازن الدفتر ولا يُرد أكثر من المدفوع.
+- **الواجهات**: `GET/POST/PATCH /api/v1/admin/coupons` (قدرة `admin.coupons.manage` + MFA، نطاق منصة/متجر) و`GET/POST/PATCH /api/v1/seller/coupons` (قدرة `seller.coupon.manage`، محصورة بمتجر الجلسة). لا واجهة مستخدم للكوبونات بعد.
+
+### ي. الإشعارات والدعم
 | الجدول | الغرض |
 |---|---|
 | `notifications` | إشعارات داخل التطبيق (`user_id`, `is_read`, تسميتان) مع فهرس `(user_id,is_read)` |
 | `support_tickets` | تذاكر الدعم (حالة/أولوية/إسناد) |
 | `ticket_messages` | رسائل عامة وملاحظات داخلية |
 
-### ي. الذكاء الاصطناعي والبحث
+### ك. الذكاء الاصطناعي والبحث
 | الجدول | الغرض |
 |---|---|
 | `agent_runs` / `agent_steps` | تشغيل الوكيل وتتبّع كل عقدة/أداة (أثر، حالة، زمن) |
@@ -149,7 +163,7 @@ erDiagram
 | `audit_events` | سجل التدقيق لكل الأحداث الحساسة |
 | (`ai_models`...) | سجل النماذج المحلية الستة في الكود `app/modules/models/registry.py` مع تحقق محلي عبر `/admin/models` — لا نسخ أوزان |
 
-### ك. التدقيق والأمان
+### ل. التدقيق والأمان
 `audit_events`: الفاعل (id/role)، الحدث، المورد (type/id)، المتجر، `ip_address`، `request_id`، التفاصيل بلا أسرار. لا توجد مسارات لتعديل/حذف أحداث التدقيق.
 
 ## 4. عزل المستأجرين (Multi-Tenant)
@@ -172,7 +186,7 @@ erDiagram
 
 ## 6. الترحيلات والبيانات المرجعية
 
-- السلسلة: `0001_baseline` → ... → `0010_agents` → **`0011_database_integrity`** (قيود CHECK، فهارس، `inventory_movements`، `order_status_history`، جداول القيد المزدوج مع مشغّل حماية).
+- السلسلة: `0001_baseline` → ... → `0010_agents` → `0011_database_integrity` (قيود CHECK، فهارس، `inventory_movements`، `order_status_history`، جداول القيد المزدوج مع مشغّل حماية) → **`0012_coupons_promotions`** (جداول الكوبونات والعروض + أعمدة وقيود الخصم في الطلبات).
 - كل ترحيل له `downgrade` عملي؛ تم التحقق `upgrade/downgrade/upgrade` + `alembic check` بلا فروق على PostgreSQL 16.
 - بذور مرجعية: `scripts/seed_reference.py` — عملات (EGP/USD/SAR/AED) وتصنيفات جذرية (8) وإعدادات منصة، **idempotent** (قابل للتشغيل المتكرر بلا تكرار).
 - بيانات الاختبار: مُولَّدة داخل الاختبارات (لا بيانات إنتاج مزيفة)، والاختبارات تستخدم قاعدة SQLite معزولة لكل جلسة.
@@ -187,6 +201,7 @@ erDiagram
 | الملف | يغطي |
 |---|---|
 | `security-tests/test_database.py` (6) | قيود CHECK (سعر/مخزون/كمية/تقييم/نسبة/إجمالي الطلب)، مفاتيح أجنبية، قيود فرادة، حركات المخزون (إنشاء/بيع/تسوية/إرجاع)، سجل حالات الطلب الكامل، توازن القيد المزدوج والعكس عند الاسترداد ورفض غير المتوازن، idempotency سكربت البذور |
+| `security-tests/test_coupons.py` (5) | كوبون نسبة مع حد أقصى يخفض الطلب والعمولة والدفتر، حدود الاستخدام الكلي ولكل عميل، الانتهاء والتعطيل، عزل كوبون المتجر، قيود المنتجات والحد الأدنى، استرداد متناسب مع الخصم، حماية مسارات الإدارة |
 | `security-tests/test_tenant_isolation.py` | عزل المتاجر عبر الـ API |
 | `security-tests/test_rls_postgres.py` | RLS على PostgreSQL (اختياري بلا PG) |
 | بقية `security-tests/` | الطلبات، الدفع، الاسترداد، التدقيق، الوكلاء، النماذج |
@@ -209,7 +224,7 @@ erDiagram
 | ترجمات في جداول منفصلة (`category_translations`...) | ⚠️ مبسّط | عمودان `*_ar/*_en` في نفس الجدول (لغتان فقط) |
 | جداول `roles/permissions` علائقية | ⚠️ قرار معلن | دور مُقيَّد + مصفوفة قدرات في الكود (لا منح فردي) |
 | `seller_wallets/settlements/payouts` | ⚠️ مشتق/لاحق | الأرصدة مشتقة من الدفتر؛ التسويات والدفع الخارجي لاحقاً |
-| `coupons/promotions` | ❌ غير منفّذ | خارج نطاق المراحل السابقة؛ يحتاج وحدات API وواجهة |
+| `coupons/promotions` | ✅ | `coupons/promotions/promotion_products/promotion_categories/coupon_redemptions` + تطبيق في checkout + API إدارة/بائع (بلا واجهة مستخدم؛ `promotion_rules` مطوية كأعمدة على الكوبون) |
 | مخزون متعدد المواقع/حجوزات/تنبيهات مخزّنة | ⚠️ مبسّط | موقع منطقي واحد وخصم ذري؛ تنبيهات المخزون تُحسب في `insights` |
 | تذاكر: مرفقات وإسناد وحالة | ⚠️ جزئي | `assigned_to` و`status` موجودان؛ لا جدول مرفقات/سجل حالة |
 | صور/تصويت/إشراف مراجعات | ⚠️ جزئي | التقييم والنص والفرادة؛ بلا صور/تصويت/إبلاغ |

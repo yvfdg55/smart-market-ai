@@ -30,6 +30,7 @@ from app.modules.ledger import models as _ledger_models  # noqa: F401
 from app.modules.media import models as _media_models  # noqa: F401
 from app.modules.notifications import models as _notifications_models  # noqa: F401
 from app.modules.orders import models as _orders_models  # noqa: F401
+from app.modules.promotions import models as _promotions_models  # noqa: F401
 from app.modules.questions import models as _questions_models  # noqa: F401
 from app.modules.reviews import models as _reviews_models  # noqa: F401
 from app.modules.stores import models as _stores_models  # noqa: F401

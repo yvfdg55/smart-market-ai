@@ -20,6 +20,7 @@ class ShippingIn(BaseModel):
 
 class CheckoutIn(BaseModel):
     shipping: ShippingIn
+    coupon_code: str | None = Field(default=None, max_length=40)
 
 
 class OrderItemOut(BaseModel):
@@ -42,6 +43,7 @@ class SuborderOut(BaseModel):
     store_id: uuid.UUID
     subtotal_cents: int
     shipping_cents: int
+    discount_cents: int = 0
     commission_rate_bps: int
     commission_cents: int
     seller_net_cents: int
@@ -61,7 +63,9 @@ class OrderOut(BaseModel):
     currency: str
     subtotal_cents: int
     shipping_cents: int
+    discount_cents: int = 0
     total_cents: int
+    coupon_code: str | None = None
     status: str
     ship_name: str
     ship_phone: str

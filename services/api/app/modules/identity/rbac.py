@@ -32,6 +32,7 @@ class Capability(StrEnum):
     SELLER_ORDER_READ = "seller.order.read"
     SELLER_ANALYTICS_READ = "seller.analytics.read"
     SELLER_RETURN_MANAGE = "seller.return.manage"
+    SELLER_COUPON_MANAGE = "seller.coupon.manage"
 
     ADMIN_USER_READ = "admin.user.read"
     ADMIN_USER_MANAGE = "admin.user.manage"
@@ -46,6 +47,7 @@ class Capability(StrEnum):
     ADMIN_SETTINGS_MANAGE = "admin.settings.manage"
     ADMIN_AI_MANAGE = "admin.ai.manage"
     ADMIN_FRAUD_READ = "admin.fraud.read"
+    ADMIN_COUPONS_MANAGE = "admin.coupons.manage"
     AI_RECOMMEND_READ = "ai.recommend"
 
     SUPPORT_TICKET_READ = "support.ticket.read"
@@ -76,6 +78,7 @@ ROLE_CAPABILITIES: dict[Role, frozenset[Capability]] = {
             Capability.ADMIN_PRODUCT_MODERATE,
             Capability.ADMIN_AI_MANAGE,
             Capability.ADMIN_FRAUD_READ,
+            Capability.ADMIN_COUPONS_MANAGE,
         }
     ),
     Role.SELLER: frozenset(
@@ -88,6 +91,7 @@ ROLE_CAPABILITIES: dict[Role, frozenset[Capability]] = {
             Capability.SELLER_ORDER_READ,
             Capability.SELLER_ANALYTICS_READ,
             Capability.SELLER_RETURN_MANAGE,
+            Capability.SELLER_COUPON_MANAGE,
             Capability.SUPPORT_TICKET_CREATE,
             Capability.SUPPORT_TICKET_READ,
             Capability.QUESTION_ANSWER,

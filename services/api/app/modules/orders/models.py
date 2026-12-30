@@ -29,8 +29,12 @@ class Order(Base):
     __table_args__ = (
         CheckConstraint("subtotal_cents >= 0", name="ck_orders_subtotal_nonnegative"),
         CheckConstraint("shipping_cents >= 0", name="ck_orders_shipping_nonnegative"),
+        CheckConstraint("discount_cents >= 0", name="ck_orders_discount_nonnegative"),
         CheckConstraint("total_cents >= 0", name="ck_orders_total_nonnegative"),
-        CheckConstraint("total_cents = subtotal_cents + shipping_cents", name="ck_orders_total_consistent"),
+        CheckConstraint(
+            "total_cents = subtotal_cents + shipping_cents - discount_cents",
+            name="ck_orders_total_consistent",
+        ),
         Index("ix_orders_customer_created", "customer_id", "created_at"),
         Index("ix_orders_status_created", "status", "created_at"),
     )
@@ -42,7 +46,10 @@ class Order(Base):
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="EGP")
     subtotal_cents: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     shipping_cents: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    discount_cents: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     total_cents: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    coupon_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("coupons.id", ondelete="SET NULL"))
+    coupon_code: Mapped[str | None] = mapped_column(String(40))
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending_payment")
     ship_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     ship_phone: Mapped[str] = mapped_column(String(32), nullable=False, default="")
@@ -77,6 +84,7 @@ class Suborder(Base):
     )
     subtotal_cents: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     shipping_cents: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    discount_cents: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     commission_rate_bps: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     commission_cents: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     seller_net_cents: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)

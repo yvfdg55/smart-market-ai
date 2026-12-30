@@ -72,7 +72,11 @@ IDEMPOTENCY_SCOPE = "order_checkout"
 
 
 def _checkout_fingerprint(payload: CheckoutIn) -> str:
-    canonical = json.dumps(payload.shipping.model_dump(), sort_keys=True, ensure_ascii=False)
+    canonical = json.dumps(
+        {**payload.shipping.model_dump(), "coupon_code": payload.coupon_code},
+        sort_keys=True,
+        ensure_ascii=False,
+    )
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
@@ -135,6 +139,7 @@ async def checkout(
         ship_city=payload.shipping.city,
         ship_country=payload.shipping.country,
         ship_notes=payload.shipping.notes,
+        coupon_code=payload.coupon_code,
     )
     await record_audit(
         session,
@@ -143,7 +148,11 @@ async def checkout(
         actor_role=auth.user.role,
         resource_type="order",
         resource_id=order.id,
-        details={"total_cents": order.total_cents, "currency": order.currency},
+        details={
+            "total_cents": order.total_cents,
+            "discount_cents": order.discount_cents,
+            "currency": order.currency,
+        },
     )
     out = await order_out(session, order)
     if record is not None:
