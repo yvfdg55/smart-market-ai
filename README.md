@@ -70,6 +70,7 @@ uvicorn app.main:app --reload
 | `SMA_MIGRATION_DATABASE_URL` | اتصال دور الترحيل — يُستخدم في Alembic فقط عند وجوده |
 | `SMA_REDIS_URL` | اتصال الكاش؛ فراغه يعطّل التحقق من الكاش |
 | `SMA_ALLOWED_HOSTS` | قائمة JSON لمصادر المضيف المسموحة |
+| `SMA_MAIL_DIR` | مجلد صندوق البريد المحلي (رسائل التحقق وإعادة التعيين كملفات `.eml`؛ لا مزوّد بريد خارجي) |
 
 ## Phase 0 acceptance
 
@@ -160,6 +161,7 @@ npm run test:e2e             # رحلات المتصفح (Playwright) + فحوص
 - [x] الترشيح التعاوني item-item من سلات الطلبات المدفوعة ومزجه (`strategy=hybrid` بوزن 0.2 محتوى / 0.8 تعاوني)، و`strategy` قابل للاختيار على `/ai/recommendations`
 - [x] ترتيب نتائج البحث (`sort=relevance|price_asc|price_desc|newest`) وتقييم التوصيات مقابل خط الأساس في `docs/AI.md` (hit@3: 0.472 للأكثر مبيعاً مقابل 0.722 للمزج)
 - [x] اختباران إضافيان للتعاون بين العملاء والترتيب (إجمالي 6 في `test_semantic_search.py`)
+- [x] تقوية الهوية من البرومبت 04: توثيق البريد (`POST /auth/email/verify` و`/email/verify/request` مع صندوق بريد محلي)، إعادة تعيين كلمة المرور (`POST /auth/password/reset/request` و`/reset/confirm`، رموز مجزّأة تستخدم مرة واحدة وإبطال كل الجلسات)، تعليق الحساب (`PATCH /admin/users/{id}/status` مع إبطال الجلسات ومنع المشرف من تعليق حساب مميز)، ومنع تكرار الطلب بمفتاح `Idempotency-Key` على `POST /orders/checkout` (ترحيل `0009_auth_recovery_idempotency`)
 - [ ] نقل الفهرسة إلى عامل خلفي (Celery/RabbitMQ) — مرحلة المعالجة الخلفية
 
 ## Next phases

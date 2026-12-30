@@ -20,6 +20,7 @@ os.environ["SMA_ENVIRONMENT"] = "test"
 os.environ["SMA_DATABASE_URL"] = f"sqlite+aiosqlite:///{_TMP_DIR / 'test.db'}"
 os.environ["SMA_REDIS_URL"] = ""
 os.environ["SMA_MEDIA_ROOT"] = str(_TMP_DIR / "media")
+os.environ["SMA_MAIL_DIR"] = str(_TMP_DIR / "mail")
 os.environ.setdefault("SMA_SECRET_KEY", "test-secret-key-not-for-production")
 
 import pytest

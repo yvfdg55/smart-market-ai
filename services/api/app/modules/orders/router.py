@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Header
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import record_audit
@@ -15,7 +18,7 @@ from app.core.errors import ApiError
 from app.modules.identity.deps import AuthContext, require_capability
 from app.modules.identity.rbac import Capability
 from app.modules.orders import service
-from app.modules.orders.models import LedgerEntry, Order, OrderItem, ReturnRequest, Suborder
+from app.modules.orders.models import IdempotencyRecord, LedgerEntry, Order, OrderItem, ReturnRequest, Suborder
 from app.modules.orders.schemas import (
     CheckoutIn,
     LedgerOut,
@@ -69,12 +72,64 @@ def _require_store(auth: AuthContext) -> uuid.UUID:
 
 # --- Customer ---------------------------------------------------------------
 
+IDEMPOTENCY_SCOPE = "order_checkout"
+
+
+def _checkout_fingerprint(payload: CheckoutIn) -> str:
+    canonical = json.dumps(payload.shipping.model_dump(), sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 @customer_router.post("/checkout", status_code=201, response_model=OrderOut)
 async def checkout(
     payload: CheckoutIn,
     auth: Annotated[AuthContext, Depends(require_capability(Capability.ORDER_PLACE))],
     session: DB,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> OrderOut:
+    key: str | None = None
+    record: IdempotencyRecord | None = None
+    fingerprint = ""
+    if idempotency_key is not None:
+        key = idempotency_key.strip()
+        if len(key) < 8 or len(key) > 128:
+            raise ApiError(422, "invalid_idempotency_key", "Idempotency-Key must be 8 to 128 characters")
+        fingerprint = _checkout_fingerprint(payload)
+        record = (
+            await session.execute(
+                select(IdempotencyRecord).where(
+                    IdempotencyRecord.customer_id == auth.user.id,
+                    IdempotencyRecord.scope == IDEMPOTENCY_SCOPE,
+                    IdempotencyRecord.key == key,
+                )
+            )
+        ).scalar_one_or_none()
+        if record is not None:
+            return _replay_idempotent(record, fingerprint)
+        record = IdempotencyRecord(
+            customer_id=auth.user.id,
+            scope=IDEMPOTENCY_SCOPE,
+            key=key,
+            request_hash=fingerprint,
+        )
+        try:
+            async with session.begin_nested():
+                session.add(record)
+                await session.flush()
+        except IntegrityError:
+            existing = (
+                await session.execute(
+                    select(IdempotencyRecord).where(
+                        IdempotencyRecord.customer_id == auth.user.id,
+                        IdempotencyRecord.scope == IDEMPOTENCY_SCOPE,
+                        IdempotencyRecord.key == key,
+                    )
+                )
+            ).scalar_one_or_none()
+            if existing is None:
+                raise
+            return _replay_idempotent(existing, fingerprint)
+
     order = await service.checkout(
         session,
         customer_id=auth.user.id,
@@ -94,7 +149,24 @@ async def checkout(
         resource_id=order.id,
         details={"total_cents": order.total_cents, "currency": order.currency},
     )
-    return await order_out(session, order)
+    out = await order_out(session, order)
+    if record is not None:
+        record.response_status = 201
+        record.response_json = out.model_dump(mode="json")
+        await session.flush()
+    return out
+
+
+def _replay_idempotent(record: IdempotencyRecord, fingerprint: str) -> OrderOut:
+    if record.request_hash != fingerprint:
+        raise ApiError(
+            409,
+            "idempotency_key_reused",
+            "This Idempotency-Key was already used with a different request",
+        )
+    if record.response_json is None:
+        raise ApiError(409, "idempotency_in_progress", "A request with this Idempotency-Key is still in progress")
+    return OrderOut.model_validate(record.response_json)
 
 
 @customer_router.get("", response_model=list[OrderOut])

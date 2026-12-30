@@ -32,6 +32,10 @@ PUBLIC_ALLOWLIST = {
     # Public search and similar products only ever expose published products.
     "/api/v1/search/products",
     "/api/v1/catalog/products/{product_id}/similar",
+    # Account recovery and verification are reachable before a session exists.
+    "/api/v1/auth/email/verify",
+    "/api/v1/auth/password/reset/request",
+    "/api/v1/auth/password/reset/confirm",
 }
 
 _ANY_UUID = "00000000-0000-0000-0000-000000000000"

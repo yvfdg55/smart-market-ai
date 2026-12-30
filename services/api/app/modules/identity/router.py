@@ -13,6 +13,7 @@ from app.core.audit import record_audit
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.errors import ApiError
+from app.core.passwords import WeakPasswordError, hash_password, validate_password_strength
 from app.core.tokens import sign_challenge, verify_challenge
 from app.modules.identity import service
 from app.modules.identity.deps import AuthDep
@@ -27,10 +28,13 @@ from app.modules.identity.schemas import (
     MfaEnrollResponse,
     MfaLoginRequest,
     PasswordChangedResponse,
+    PasswordResetConfirmIn,
+    PasswordResetRequestIn,
     ProfileUpdate,
     RegisterRequest,
     SessionOut,
     StatusResponse,
+    TokenRequest,
     UserOut,
 )
 
@@ -81,7 +85,92 @@ async def register(payload: RegisterRequest, request: Request, session: DB) -> U
         resource_id=user.id,
         request=request,
     )
+    await service.send_verification_email(session, user)
     return user
+
+
+@router.post("/email/verify", response_model=UserOut)
+async def verify_email(payload: TokenRequest, session: DB) -> User:
+    user = await service.consume_auth_token(session, payload.token, "email_verify")
+    if user is None:
+        raise ApiError(400, "invalid_token", "This verification code is invalid or has expired")
+    user.email_verified = True
+    await session.flush()
+    await record_audit(
+        session,
+        action="auth.email_verified",
+        actor_id=user.id,
+        actor_role=user.role,
+        resource_type="user",
+        resource_id=user.id,
+    )
+    return user
+
+
+@router.post("/email/verify/request", status_code=202, response_model=StatusResponse)
+async def request_email_verification(request: Request, auth: AuthDep, session: DB) -> StatusResponse:
+    if not await rate_limit.check("email_verify", request, extra=str(auth.user.id)):
+        raise ApiError(429, "rate_limited", "Too many attempts, try again later")
+    if auth.user.email_verified:
+        return StatusResponse(status="already_verified")
+    await service.send_verification_email(session, auth.user)
+    await record_audit(
+        session,
+        action="auth.email_verification_sent",
+        actor_id=auth.user.id,
+        actor_role=auth.user.role,
+        request=request,
+    )
+    return StatusResponse()
+
+
+@router.post("/password/reset/request", status_code=202, response_model=StatusResponse)
+async def request_password_reset(
+    payload: PasswordResetRequestIn, request: Request, session: DB
+) -> StatusResponse:
+    if not await rate_limit.check("password_reset", request, extra=payload.email):
+        raise ApiError(429, "rate_limited", "Too many attempts, try again later")
+    user = await service.get_user_by_email(session, payload.email)
+    # Always answer the same way so the endpoint cannot be used to enumerate accounts.
+    if user is not None and user.is_active:
+        await service.send_password_reset_email(session, user)
+    await record_audit(
+        session,
+        action="auth.password_reset_requested",
+        actor_id=user.id if user is not None else None,
+        actor_role=user.role if user is not None else None,
+        resource_type="user",
+        resource_id=user.id if user is not None else None,
+        request=request,
+        details={"matched": user is not None},
+    )
+    return StatusResponse()
+
+
+@router.post("/password/reset/confirm", response_model=StatusResponse)
+async def confirm_password_reset(
+    payload: PasswordResetConfirmIn, request: Request, session: DB
+) -> StatusResponse:
+    if not await rate_limit.check("password_reset_confirm", request):
+        raise ApiError(429, "rate_limited", "Too many attempts, try again later")
+    try:
+        validate_password_strength(payload.new_password)
+    except WeakPasswordError as exc:
+        raise ApiError(422, "weak_password", str(exc)) from exc
+    user = await service.consume_auth_token(session, payload.token, "password_reset")
+    if user is None or not user.is_active:
+        raise ApiError(400, "invalid_token", "This reset code is invalid or has expired")
+    user.password_hash = hash_password(payload.new_password)
+    await service.revoke_all_sessions(session, user.id)
+    await session.flush()
+    await record_audit(
+        session,
+        action="auth.password_reset_completed",
+        actor_id=user.id,
+        actor_role=user.role,
+        request=request,
+    )
+    return StatusResponse()
 
 
 @router.post("/login", response_model=LoginResponse)

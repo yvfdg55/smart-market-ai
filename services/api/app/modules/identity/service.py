@@ -11,10 +11,11 @@ from starlette.requests import Request
 
 from app.core.config import get_settings
 from app.core.errors import ApiError
+from app.core.mail import send_local_mail
 from app.core.passwords import WeakPasswordError, hash_password, validate_password_strength, verify_password
-from app.core.timeutil import utcnow
+from app.core.timeutil import ensure_utc, utcnow
 from app.core.tokens import new_token, token_hash
-from app.modules.identity.models import User, UserSession
+from app.modules.identity.models import AuthToken, User, UserSession
 from app.modules.identity.rbac import Role
 
 
@@ -100,6 +101,71 @@ async def issue_session(session, user: User, request: Request | None) -> tuple[U
     user.last_login_at = now
     await session.flush()
     return user_session, raw_token
+
+
+TOKEN_TTL_MINUTES = {"email_verify": 24 * 60, "password_reset": 60}
+
+
+async def issue_auth_token(session, user_id: uuid.UUID, purpose: str) -> str:
+    """Create a single-use token and return the raw value (only its hash is stored)."""
+    raw = new_token(32)
+    session.add(
+        AuthToken(
+            user_id=user_id,
+            purpose=purpose,
+            token_hash=token_hash(raw),
+            expires_at=utcnow() + timedelta(minutes=TOKEN_TTL_MINUTES[purpose]),
+        )
+    )
+    await session.flush()
+    return raw
+
+
+async def consume_auth_token(session, raw_token: str, purpose: str) -> User | None:
+    """Mark a valid, unexpired token as used and return its owner."""
+    row = (
+        await session.execute(
+            select(AuthToken).where(
+                AuthToken.token_hash == token_hash(raw_token), AuthToken.purpose == purpose
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None or row.used_at is not None:
+        return None
+    if ensure_utc(row.expires_at) <= utcnow():
+        return None
+    row.used_at = utcnow()
+    user = await session.get(User, row.user_id)
+    if user is None:
+        return None
+    await session.flush()
+    return user
+
+
+async def send_verification_email(session, user: User) -> None:
+    raw = await issue_auth_token(session, user.id, "email_verify")
+    await send_local_mail(
+        to_email=user.email,
+        subject="Verify your Smart Market AI email",
+        body=(
+            "Confirm this email address for your Smart Market AI account.\n"
+            f"Verification code: {raw}\n"
+            "The code is valid for 24 hours."
+        ),
+    )
+
+
+async def send_password_reset_email(session, user: User) -> None:
+    raw = await issue_auth_token(session, user.id, "password_reset")
+    await send_local_mail(
+        to_email=user.email,
+        subject="Reset your Smart Market AI password",
+        body=(
+            "Use this code to choose a new password. All sessions will be signed out.\n"
+            f"Reset code: {raw}\n"
+            "The code is valid for one hour. Ignore this message if you did not ask for it."
+        ),
+    )
 
 
 async def revoke_session(session, user_session: UserSession) -> None:

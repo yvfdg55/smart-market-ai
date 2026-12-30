@@ -87,6 +87,7 @@ class UserOut(BaseModel):
     role: str
     mfa_enabled: bool
     phone: str | None = None
+    email_verified: bool = False
 
 
 class AuthResponse(BaseModel):
@@ -133,3 +134,24 @@ class StatusResponse(BaseModel):
 
 class PasswordChangedResponse(StatusResponse):
     csrf_token: str
+
+
+class TokenRequest(BaseModel):
+    token: str = Field(min_length=16, max_length=256)
+
+
+class PasswordResetRequestIn(BaseModel):
+    email: str = Field(max_length=320)
+
+    @field_validator("email")
+    @classmethod
+    def _valid_email(cls, value: str) -> str:
+        cleaned = value.strip().lower()
+        if not EMAIL_PATTERN.match(cleaned):
+            raise ValueError("invalid email address")
+        return cleaned
+
+
+class PasswordResetConfirmIn(BaseModel):
+    token: str = Field(min_length=16, max_length=256)
+    new_password: str = Field(min_length=1, max_length=256)

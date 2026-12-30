@@ -24,6 +24,7 @@ from app.modules.admin.models import PlatformSetting
 from app.modules.ai import service as ai_service
 from app.modules.audit.models import AuditEvent
 from app.modules.catalog.models import Category, Product
+from app.modules.identity import service as identity_service
 from app.modules.identity.deps import AuthContext, require_capability
 from app.modules.identity.models import User, UserSession
 from app.modules.identity.rbac import Capability, Role
@@ -108,6 +109,41 @@ async def set_user_role(
         resource_type="user",
         resource_id=target.id,
         details={"from": previous, "to": payload.role.value},
+    )
+    return target
+
+
+class UserStatusUpdate(BaseModel):
+    is_active: bool
+
+
+@router.patch("/users/{user_id}/status", response_model=UserAdminOut)
+async def set_user_status(
+    user_id: uuid.UUID,
+    payload: UserStatusUpdate,
+    auth: Annotated[AuthContext, Depends(require_capability(Capability.ADMIN_USER_MANAGE))],
+    session: DB,
+) -> User:
+    target = await session.get(User, user_id)
+    if target is None:
+        raise ApiError(404, "not_found", "User not found")
+    if target.id == auth.user.id:
+        raise ApiError(409, "self_status_change", "An administrator cannot suspend their own account")
+    if Role(auth.user.role) is not Role.SUPER_ADMIN and Role(target.role) not in (Role.CUSTOMER, Role.SELLER):
+        raise ApiError(403, "forbidden", "Only a super admin can change a privileged account's status")
+    previous = target.is_active
+    target.is_active = payload.is_active
+    if not payload.is_active:
+        await identity_service.revoke_all_sessions(session, target.id)
+    await session.flush()
+    await record_audit(
+        session,
+        action="admin.user_status_changed",
+        actor_id=auth.user.id,
+        actor_role=auth.user.role,
+        resource_type="user",
+        resource_id=target.id,
+        details={"from": previous, "to": payload.is_active},
     )
     return target
 

@@ -68,6 +68,9 @@ class Settings(BaseSettings):
     media_root: Path = Path("/var/lib/smart-market/media")
     upload_max_bytes: int = 5 * 1024 * 1024
 
+    # --- Local mail sink (no external provider required) ------------------
+    mail_dir: Path = Path("var/mail")
+
     @field_validator("redis_url", "migration_database_url", mode="before")
     @classmethod
     def _empty_string_is_none(cls, value: object) -> object:
