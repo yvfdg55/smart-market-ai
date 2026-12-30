@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import logging
 import time
 import uuid
 
 from prometheus_client import Counter, Histogram
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from app.core.logging import reset_request_id, set_request_id
+
+http_logger = logging.getLogger("smart_market.http")
 
 REQUEST_COUNT = Counter(
     "http_requests_total",
@@ -50,6 +55,7 @@ class RequestContextMiddleware:
                 break
         request_id = request_id or uuid.uuid4().hex
         scope.setdefault("state", {})["request_id"] = request_id
+        context_token = set_request_id(request_id)
 
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
@@ -59,7 +65,10 @@ class RequestContextMiddleware:
                     headers.setdefault(name, value)
             await send(message)
 
-        await self.app(scope, receive, send_with_headers)
+        try:
+            await self.app(scope, receive, send_with_headers)
+        finally:
+            reset_request_id(context_token)
 
 
 class MetricsMiddleware:
@@ -88,8 +97,20 @@ class MetricsMiddleware:
             route = scope.get("route")
             path = getattr(route, "path", None) or "unmatched"
             method = scope.get("method", "GET")
+            elapsed = time.perf_counter() - started
             REQUEST_COUNT.labels(method=method, route=path, status=str(status)).inc()
-            REQUEST_LATENCY.labels(method=method, route=path).observe(time.perf_counter() - started)
+            REQUEST_LATENCY.labels(method=method, route=path).observe(elapsed)
+            http_logger.info(
+                "request completed",
+                extra={
+                    "event": "http_request",
+                    "method": method,
+                    "route": path,
+                    "status": status,
+                    "duration_ms": round(elapsed * 1000, 2),
+                    "request_id": scope.get("state", {}).get("request_id"),
+                },
+            )
 
 
 class SessionCommitMiddleware:

@@ -14,6 +14,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from app.core.config import Settings, get_settings
 from app.core.db import dispose_engine
 from app.core.errors import register_exception_handlers
+from app.core.logging import configure_logging
 from app.core.middleware import MetricsMiddleware, RequestContextMiddleware, SessionCommitMiddleware
 from app.modules.addresses.router import router as addresses_router
 from app.modules.admin.router import router as admin_router
@@ -33,6 +34,7 @@ from app.modules.identity.router import router as identity_router
 from app.modules.insights.router import admin_router as insights_admin_router
 from app.modules.insights.router import seller_router as insights_seller_router
 from app.modules.media.router import router as media_router
+from app.modules.models.router import router as models_router
 from app.modules.notifications.router import router as notifications_router
 from app.modules.orders.router import customer_router as orders_customer_router
 from app.modules.orders.router import seller_router as orders_seller_router
@@ -60,6 +62,8 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Build the FastAPI application for the given settings."""
     settings = settings or get_settings()
+    if settings.environment != "test":
+        configure_logging(settings.log_level, json_format=settings.log_format != "text")
     docs_enabled = not settings.is_production
 
     app = FastAPI(
@@ -95,6 +99,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(identity_router, prefix=settings.api_prefix)
     app.include_router(stores_router, prefix=settings.api_prefix)
     app.include_router(admin_router, prefix=settings.api_prefix)
+    app.include_router(models_router, prefix=settings.api_prefix)
     app.include_router(media_router, prefix=settings.api_prefix)
     app.include_router(catalog_public_router, prefix=settings.api_prefix)
     app.include_router(catalog_seller_router, prefix=settings.api_prefix)

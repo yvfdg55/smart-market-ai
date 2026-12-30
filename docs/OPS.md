@@ -1,0 +1,62 @@
+# التشغيل والمراقبة والنسخ الاحتياطي (المرحلة 7)
+
+## السجلات المنظّمة (JSON)
+
+- كل سطر سجل JSON واحد على stdout: `ts`, `level`, `logger`, `message`, و`request_id` داخل الطلبات، إضافة إلى حقول منظمة مثل `event`, `method`, `route`, `status`, `duration_ms`.
+- التهيئة في `services/api/app/core/logging.py` وتُستدعى من `create_app`؛ الإعدادات: `SMA_LOG_LEVEL` (افتراضي `INFO`) و`SMA_LOG_FORMAT=json|text`.
+- `request_id` يُمرَّر من `X-Request-ID` أو يُولَّد ويُعاد في ترويسة الاستجابة، ويُربط بالسجل وبأحداث التدقيق.
+- الحقول الحسّاسة (`password`, `secret`, `token`, `cookie`, `authorization`, `csrf`, `api_key`, …) تُستبدل بـ `[redacted]` قبل الكتابة، ولا تُسجَّل الاستثناءات إلا بنوعها.
+
+## المقاييس والمراقبة
+
+- `GET /metrics` يعرض مقاييس Prometheus: `http_requests_total{method,route,status}` و`http_request_duration_seconds{method,route}`؛ لا يُمرَّر عبر البوابة (nginx) ويُسحب داخلياً فقط.
+- `infra/prometheus/prometheus.yml` يسحب `api:8000/metrics` كل 15 ثانية على شبكة `monitoring`، و`infra/grafana/provisioning` يربط Grafana المحلي بمصدر Prometheus مع تعطيل التسجيل والدعم الخارجي في Grafana.
+- الفحوص: `GET /health` (الحياة)، `GET /api/v1/health/ready` (قاعدة البيانات والكاش؛ 503 عند التدهور دون انهيار)، وفحص compose لـ worker (Celery) و db/cache/rabbitmq.
+- التدقيق: `audit_events` يسجّل الدخول والفشل، تغييرات الحساب والصلاحيات، أحداث الإدارة، تشغيل الوكلاء وقرار المقترحات، وفحص النماذج المحلية.
+
+## النسخ الاحتياطي المشفّر والاستعادة
+
+سكربتان محليان بلا أي خدمة خارجية:
+
+```bash
+# مفتاح من 32 بايت على الأقل بصلاحية 600 (يُحفظ خارج النسخ)
+python3 -c "import secrets; open('/etc/smart-market/backup.key','w').write(secrets.token_hex(32))"
+chmod 600 /etc/smart-market/backup.key
+
+# نسخة: pg_dump (custom format) + الوسائط + manifest، تُضغط وتُشفَّر بـ AES-256-CBC/PBKDF2-SHA256 (200k تكرار)
+SMA_BACKUP_DATABASE_URL="postgresql+asyncpg://smart_market_migrator:...@127.0.0.1:5432/smart_market" \
+SMA_BACKUP_KEY_FILE=/etc/smart-market/backup.key \
+SMA_MEDIA_ROOT=/var/lib/smart-market/media \
+scripts/backup.sh /var/backups/smart-market
+
+# استعادة (نافذة صيانة؛ قاعدة الهدف مهيّأة بـ init 01_roles.sh وفعل pgvector موجود)
+SMA_BACKUP_DATABASE_URL="postgresql+asyncpg://smart_market_migrator:...@127.0.0.1:5432/smart_market" \
+SMA_BACKUP_KEY_FILE=/etc/smart-market/backup.key \
+SMA_MEDIA_ROOT=/var/lib/smart-market/media \
+scripts/restore.sh /var/backups/smart-market/sma-backup-<ts>.tar.gz.enc
+```
+
+- ملف النسخة: `sma-backup-<UTC>.tar.gz.enc` وحده ملف `.sha256` للتحقق قبل الفك.
+- النسخة تحتوي: `database.dump` (pg_dump -Fc بلا مالكين/صلاحيات)، `media.tar.gz` إن وُجد مجلد الوسائط، و`manifest.json` (التاريخ، إصدار الترحيل، هل تشمل الوسائط).
+- الاستعادة: تتحقق من SHA-256، تفك التشفير (مفتاح خاطئ يفشل بوضوح)، تستبعد إدخالات `EXTENSION` من قائمة pg_restore (لأن pgvector يملكه المشرف العام ولا ينشئه دور الترحيل)، ثم `pg_restore --clean --if-exists --single-transaction`، ثم تستخرج الوسائط.
+- تجربة استعادة مُتحقَّق منها على PostgreSQL 16: النسخ من قاعدة كاملة ثم الاستعادة إلى قاعدة جديدة أعطت أعداداً مطابقة (`users 104`, `products 32`, `agent_runs 6`, `audit_events 363`) واسترجاع ملف الوسائط، ومفتاح خاطئ أعاد رمز خروج 1.
+- جدولة مقترحة (cron الغازي المحلي): نسخة يومية 02:00 بتوقيت الخادم مع الاحتفاظ بآخر 14 نسخة، ونسخة أسبوعية مُنقولة لوسيط خارجي مشفّر. لا تُضبط الجدولة تلقائياً.
+- الاستعادة تُجرى في نافذة صيانة بعد إيقاف `api` و`worker`؛ ثم `GET /api/v1/health/ready`، ثم تشغيل `python -m alembic upgrade head` إن كان إصدار الترحيل في النسخة أقدم.
+
+## إدارة النماذج المحلية
+
+- `GET /api/v1/admin/models` (صلاحية `admin.ai.manage` + MFA): سجل النماذج الستة المحلية (تضمين، رؤية، تنبؤ، تسعير، احتيال، وكلاء) مع النوع والإصدار وزمن التشغيل والملفات، وكلها `offline: true` و`external_dependencies: []`.
+- `POST /api/v1/admin/models/{id}/verify`: فحص ذاتي محلي وتقييم قصير (بُعد المتجه، حتمية، تمييز، مقاييس التقييم) ويسجّل `admin.model.verify` في التدقيق.
+- صفحة `/admin/models`: عرض السجل وزر تحقق لكل نموذج مع إشعار النتيجة.
+- لا تُنزَّل أوزان ولا تُستدعى خدمات خارجية؛ استبدال أي مكوّن بنموذج محلي آخر يكون بإضافة مُتحقِّق جديد ووصف في السجل دون تغيير بقية الأنظمة.
+
+## استكشاف الأخطاء
+
+| العَرَض | الفحص | المعالجة |
+|---|---|---|
+| الاستعداد 503 | `GET /api/v1/health/ready` → `components` | تحقق من اتصال PostgreSQL وRedis في Compose |
+| `store_required` | حساب بائع بلا متجر | أنشئ المتجر من `/seller` |
+| `mfa_required` | دور إدارة/دعم بلا MFA | فعّل رمز التحقق ثم أعد المحاولة |
+| فشل استعادة بمفتاح | رسالة `decryption failed` | استخدم نفس `SMA_BACKUP_KEY_FILE` مع `.sha256` |
+| `permission denied to create extension` | قاعدة هدف جديدة | شغّل تهيئة `01_roles.sh` أو أنشئ `vector` كمشرف عام |
+| `operation not permitted` عند بناء صورة Docker | بيئة بلا صلاحيات إنشاء حاويات | نفّذ البناء على جهاز/خادم Docker عادي |

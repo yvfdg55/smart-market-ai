@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     version: str = "0.1.0"
     environment: str = "development"
     debug: bool = False
+    log_level: str = "INFO"
+    log_format: str = "json"  # json | text
     api_prefix: str = "/api/v1"
 
     # Runtime role: no superuser rights, no schema ownership (docs/SECURITY.md).
@@ -79,9 +81,7 @@ class Settings(BaseSettings):
     worker_task_soft_time_limit_seconds: int = 90
     worker_retry_delay_seconds: int = 30
 
-    @field_validator(
-        "redis_url", "migration_database_url", "worker_broker_url", "worker_result_backend", mode="before"
-    )
+    @field_validator("redis_url", "migration_database_url", "worker_broker_url", "worker_result_backend", mode="before")
     @classmethod
     def _empty_string_is_none(cls, value: object) -> object:
         if isinstance(value, str) and not value.strip():

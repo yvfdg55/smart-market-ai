@@ -51,3 +51,17 @@ export async function updateSettingsAction(formData: FormData): Promise<void> {
   revalidatePath("/admin/settings");
   redirect("/admin/settings?saved=1");
 }
+
+export async function verifyModelAction(formData: FormData): Promise<void> {
+  const modelId = String(formData.get("model_id") ?? "").trim();
+  if (!/^[a-z0-9-]+$/.test(modelId)) {
+    redirect("/admin/models?error=invalid");
+  }
+  try {
+    await authedFetch(`/api/v1/admin/models/${modelId}/verify`, { method: "POST" });
+  } catch {
+    redirect(`/admin/models?error=verify&model=${modelId}`);
+  }
+  revalidatePath("/admin/models");
+  redirect(`/admin/models?verified=${modelId}`);
+}

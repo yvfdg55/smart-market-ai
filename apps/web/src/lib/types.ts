@@ -574,3 +574,33 @@ export interface VisualSearchRun extends AgentRun {
     stored_upload?: boolean;
   };
 }
+
+export interface LocalModel {
+  id: string;
+  name: string;
+  version: string;
+  kind: string;
+  runtime: string;
+  status: string;
+  offline: boolean;
+  description_ar: string;
+  description_en: string;
+  artifacts: string[];
+  external_dependencies: string[];
+}
+
+export interface LocalModelsResponse {
+  runtime: string;
+  offline_only: boolean;
+  external_dependencies: string[];
+  models: LocalModel[];
+}
+
+export interface ModelVerification {
+  model_id: string;
+  ok: boolean;
+  checks: { name: string; ok: boolean; detail: unknown }[];
+  metrics: Record<string, unknown>;
+  duration_ms: number;
+  offline: boolean;
+}

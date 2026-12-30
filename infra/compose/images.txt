@@ -1,0 +1,9 @@
+# Images required for a full offline deployment (pull once with network, then load offline).
+pgvector/pgvector:pg16
+redis:7-alpine
+rabbitmq:3.12-management-alpine
+nginx:1.27-alpine
+prom/prometheus:v2.54.1
+grafana/grafana:11.2.0
+python:3.12-slim
+node:22-alpine
