@@ -1,6 +1,14 @@
 import { expect, test } from "@playwright/test";
 
-import { PASSWORD, registerViaUi, seedProduct, uniqueEmail, useEnglish } from "./helpers";
+import {
+  PASSWORD,
+  RED_PNG_BASE64,
+  registerViaUi,
+  seedProduct,
+  seedProductWithImage,
+  uniqueEmail,
+  useEnglish,
+} from "./helpers";
 
 test.describe("customer journey", () => {
   test.beforeEach(async ({ page }) => {
@@ -65,6 +73,32 @@ test.describe("customer journey", () => {
     await page.getByRole("button", { name: "Save" }).click();
     await page.waitForURL(/saved=1/);
     await expect(page.getByText("Your details were saved")).toBeVisible();
+  });
+
+  test("searches semantically, sees recommendations and uses visual search", async ({ page, request }) => {
+    const product = await seedProductWithImage(request, "vis");
+    const email = uniqueEmail("cust-ai");
+    await registerViaUi(page, { name: "AI Customer", email, role: "CUSTOMER" });
+
+    await page.goto("/customer");
+    await expect(page.getByRole("heading", { name: "Recommended for you" })).toBeVisible();
+
+    const query = encodeURIComponent(product.name);
+    await page.goto(`/customer/products?q=${query}&mode=hybrid&sort=price_asc`);
+    await expect(page.locator("body")).toContainText("results");
+    await expect(page.locator("body")).toContainText(product.name);
+    await expect(page.locator("#mode")).toHaveValue("hybrid");
+    await expect(page.locator("#sort")).toHaveValue("price_asc");
+
+    await page.goto("/customer/products");
+    await page.setInputFiles("#visual-query", {
+      name: "query.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(RED_PNG_BASE64, "base64"),
+    });
+    await page.getByRole("button", { name: "Search by photo" }).click();
+    await expect(page.locator("body")).toContainText(product.name);
+    await expect(page.locator("body")).toContainText("similar");
   });
 
   test("cannot open seller or admin pages", async ({ page }) => {

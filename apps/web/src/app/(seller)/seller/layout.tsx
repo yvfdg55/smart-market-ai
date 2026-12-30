@@ -34,6 +34,12 @@ export default async function SellerLayout({ children }: { children: ReactNode }
             <Link href="/seller/analytics" className="hover:underline">
               {t(locale, "seller.analytics")}
             </Link>
+            <Link href="/seller/insights" className="hover:underline">
+              {t(locale, "insights.title")}
+            </Link>
+            <Link href="/seller/agents" className="hover:underline">
+              {t(locale, "agents.title")}
+            </Link>
             <Link href="/seller/questions" className="hover:underline">
               {t(locale, "seller.questions")}
             </Link>

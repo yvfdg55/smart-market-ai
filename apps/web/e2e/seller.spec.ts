@@ -42,6 +42,24 @@ test.describe("seller journey", () => {
     await expect(page.getByRole("heading", { name: "Sales analytics" })).toBeVisible();
     await expect(page.locator("body")).toContainText("Gross sales");
 
+    // Smart insights (forecast, inventory alerts, pricing suggestions) load for the seller.
+    await page.goto("/seller/insights");
+    await expect(page.getByRole("heading", { name: "Smart insights" })).toBeVisible();
+    await expect(page.locator("body")).toContainText("Demand forecast");
+    await expect(page.locator("body")).toContainText("Pricing suggestions");
+
+    // Agents page: run the pricing agent, get a proposal and approve it as the human.
+    await page.goto("/seller/agents");
+    await expect(page.getByRole("heading", { name: "AI agents" })).toBeVisible();
+    await page.selectOption("#agent", "pricing");
+    await page.getByRole("button", { name: "Run agent" }).click();
+    await page.waitForURL(/run=/);
+    await expect(page.locator("body")).toContainText("Latest result");
+    await expect(page.locator("body")).toContainText("Price suggestion for");
+    await page.getByRole("button", { name: "Approve" }).first().click();
+    await page.waitForURL(/decided=1/);
+    await expect(page.getByText("Your decision was recorded in the audit log.")).toBeVisible();
+
     await page.goto("/seller/inventory");
     await expect(page.getByRole("heading", { name: "Inventory" })).toBeVisible();
     await expect(page.locator("body")).toContainText("E2E Product");

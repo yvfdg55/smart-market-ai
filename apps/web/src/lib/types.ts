@@ -382,3 +382,195 @@ export interface SellerReviewItem {
   comment: string;
   created_at: string;
 }
+
+// --- Intelligence and agent APIs (phases 4-6) --------------------------------
+
+export interface SearchItem {
+  id: string;
+  slug: string;
+  name_ar: string;
+  name_en: string;
+  price_cents: number;
+  currency: string;
+  stock_quantity: number;
+  store_id: string;
+  category_id: string | null;
+  score: number;
+}
+
+export interface SearchResponse {
+  query: string;
+  mode: string;
+  sort: string;
+  items: SearchItem[];
+}
+
+export interface RecommendationItem extends SearchItem {
+  reason: string;
+}
+
+export interface RecommendationsResponse {
+  strategy: string;
+  items: RecommendationItem[];
+}
+
+export interface ForecastPoint {
+  date: string;
+  units: number;
+}
+
+export interface ForecastItem {
+  product_id: string;
+  name_ar: string;
+  name_en: string;
+  current_stock: number;
+  avg_daily_units: number;
+  days_of_cover: number | null;
+  expected_units_lead_time: number;
+  stockout_risk: string;
+  daily_forecast: ForecastPoint[];
+}
+
+export interface ForecastResponse {
+  method: string;
+  baseline: string;
+  days: number;
+  lead_time_days: number;
+  generated_for: string;
+  store_daily_forecast: ForecastPoint[];
+  items: ForecastItem[];
+}
+
+export interface InventoryAlert {
+  product_id: string;
+  name_ar: string;
+  name_en: string;
+  stock_quantity: number;
+  units_last_30_days: number;
+  avg_daily_units: number;
+  days_of_cover: number | null;
+  reason: string;
+  severity: string;
+  suggested_reorder_units: number;
+}
+
+export interface PricingSuggestion {
+  product_id: string;
+  name_ar: string;
+  name_en: string;
+  current_price_cents: number;
+  suggested_price_cents: number;
+  action: string;
+  reason: string;
+  signals: Record<string, number | null>;
+}
+
+export interface FraudFlag {
+  order_id: string;
+  customer_id: string;
+  order_total_cents: number;
+  order_created_at: string;
+  score: number;
+  reasons: string[];
+}
+
+export interface FraudSignalsResponse {
+  method: string;
+  threshold: number;
+  lookback_days: number;
+  scanned_orders: number;
+  flagged: FraudFlag[];
+}
+
+export interface AgentDirectoryEntry {
+  agent: string;
+  title_ar: string;
+  title_en: string;
+  purpose: string;
+  capability: string;
+  scope: string;
+  tools: string[];
+  requires_human_approval: string[];
+  forbidden: string[];
+}
+
+export interface AgentDirectory {
+  method: string;
+  graph_runtime: string;
+  agents: AgentDirectoryEntry[];
+  forbidden_actions: string[];
+}
+
+export interface AgentStep {
+  index: number;
+  node: string;
+  tool: string | null;
+  effect: string | null;
+  status: string;
+  latency_ms: number;
+  details: Record<string, unknown>;
+}
+
+export interface AgentProposal {
+  id: string;
+  run_id: string | null;
+  agent: string;
+  kind: string;
+  title: string;
+  payload: Record<string, unknown>;
+  reasons: string[];
+  status: string;
+  decided_by: string | null;
+  decided_at: string | null;
+  decision_note: string | null;
+  created_at: string | null;
+}
+
+export interface AgentRun {
+  id: string;
+  trace_id: string;
+  parent_run_id: string | null;
+  agent: string;
+  scope: string;
+  status: string;
+  task: string;
+  result: Record<string, unknown>;
+  provenance: Record<string, unknown>;
+  flags: Record<string, unknown>;
+  duration_ms: number;
+  steps_count: number;
+  created_at: string | null;
+  steps: AgentStep[];
+  proposals: AgentProposal[];
+}
+
+export interface AgentRunSummary {
+  id: string;
+  agent: string;
+  status: string;
+  task: string;
+  steps_count: number;
+  duration_ms: number;
+  created_at: string | null;
+  flags: Record<string, unknown>;
+}
+
+export interface AgentProposalsResponse {
+  proposals: AgentProposal[];
+}
+
+export interface AgentRunsResponse {
+  runs: AgentRunSummary[];
+}
+
+export interface VisualSearchItem extends SearchItem {
+  similarity: number;
+}
+
+export interface VisualSearchRun extends AgentRun {
+  result: {
+    model?: string;
+    items?: VisualSearchItem[];
+    stored_upload?: boolean;
+  };
+}

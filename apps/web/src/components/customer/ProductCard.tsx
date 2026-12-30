@@ -1,12 +1,23 @@
 import Link from "next/link";
 
 import { Badge } from "@/components/common/ui";
+import { scorePercent } from "@/lib/ai";
 import { formatMoney } from "@/lib/format";
 import { t, type Locale } from "@/lib/i18n";
-import type { Product } from "@/lib/types";
 
-export function ProductCard({ product, locale }: { product: Product; locale: Locale }) {
+export interface ProductCardItem {
+  id: string;
+  name_ar: string;
+  name_en: string;
+  price_cents: number;
+  currency: string;
+  stock_quantity: number;
+  score?: number;
+}
+
+export function ProductCard({ product, locale }: { product: ProductCardItem; locale: Locale }) {
   const name = locale === "ar" ? product.name_ar : product.name_en;
+  const showScore = typeof product.score === "number" && product.score > 0;
   return (
     <Link
       href={`/customer/products/${product.id}`}
@@ -19,6 +30,11 @@ export function ProductCard({ product, locale }: { product: Product; locale: Loc
       ) : (
         <Badge tone="danger">{t(locale, "catalog.outOfStock")}</Badge>
       )}
+      {showScore ? (
+        <span className="text-xs text-muted">
+          {t(locale, "ai.searchScore", { percent: scorePercent(product.score ?? 0) })}
+        </span>
+      ) : null}
     </Link>
   );
 }

@@ -3,16 +3,31 @@ import Link from "next/link";
 import { ProductCard } from "@/components/customer/ProductCard";
 import { EmptyState, PageTitle } from "@/components/common/ui";
 import { apiFetch } from "@/lib/api";
+import { recommendationReasonKey } from "@/lib/ai";
+import { formatMoney } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { getLocale } from "@/lib/server-locale";
-import type { Category, ProductPage } from "@/lib/types";
+import { authedFetch, getSession } from "@/lib/session";
+import type { Category, ProductPage, RecommendationsResponse } from "@/lib/types";
 
 export default async function CustomerHomePage() {
   const locale = await getLocale();
+  const session = await getSession();
   const [categories, products] = await Promise.all([
     apiFetch<Category[]>("/api/v1/catalog/categories"),
     apiFetch<ProductPage>("/api/v1/catalog/products?limit=8"),
   ]);
+
+  let recommendations: RecommendationsResponse | null = null;
+  if (session && session.me.capabilities.includes("ai.recommend")) {
+    try {
+      recommendations = await authedFetch<RecommendationsResponse>(
+        "/api/v1/ai/recommendations?limit=8&strategy=hybrid",
+      );
+    } catch {
+      recommendations = null;
+    }
+  }
 
   return (
     <div className="flex flex-col gap-8">
@@ -43,6 +58,35 @@ export default async function CustomerHomePage() {
           </ul>
         )}
       </section>
+
+      {recommendations && recommendations.items.length > 0 ? (
+        <section aria-labelledby="recommendations-title">
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <h2 id="recommendations-title" className="text-lg font-semibold">
+              {t(locale, "customer.recommendedForYou")}
+            </h2>
+            <span className="text-xs text-muted">{t(locale, "ai.recommendationHint")}</span>
+          </div>
+          <ul className="flex snap-x gap-3 overflow-x-auto pb-2">
+            {recommendations.items.map((item) => (
+              <li key={item.id} className="min-w-56 snap-start">
+                <Link
+                  href={`/customer/products/${item.id}`}
+                  className="flex h-full flex-col gap-1 rounded-xl border border-line bg-surface p-4 hover:border-brand"
+                >
+                  <span className="font-medium">{locale === "ar" ? item.name_ar : item.name_en}</span>
+                  <span className="text-sm text-muted">
+                    {formatMoney(item.price_cents, item.currency, locale)}
+                  </span>
+                  <span className="mt-auto text-xs text-brand">
+                    {t(locale, recommendationReasonKey(item.reason))}
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       <section>
         <h2 className="mb-3 text-lg font-semibold">{t(locale, "customer.newArrivals")}</h2>

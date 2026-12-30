@@ -138,3 +138,50 @@ export async function enableMfaViaApi(request: APIRequestContext, csrfToken: str
   expect(activate.status()).toBe(200);
   return secret as string;
 }
+
+export const RED_PNG_BASE64 =
+  "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGO8IyLCQApgIkn1qIZRDUNKAwBPPQEk9Gy6AQAAAABJRU5ErkJggg==";
+
+/** Create a seller, store and published product that carries one product image. */
+export async function seedProductWithImage(
+  request: APIRequestContext,
+  prefix: string,
+  priceCents = 5000,
+): Promise<SeededProduct> {
+  const sellerEmail = uniqueEmail(`${prefix}-seller`);
+  const csrfToken = await apiRegisterAndLogin(request, sellerEmail, "SELLER");
+  const slug = `${prefix}-shop-${Date.now()}`;
+  const store = await request.post(`${API_URL}/api/v1/seller/store`, {
+    data: { name: `Shop ${prefix}`, slug },
+    headers: { "X-CSRF-Token": csrfToken },
+  });
+  expect(store.status()).toBe(201);
+  const upload = await request.post(`${API_URL}/api/v1/media`, {
+    multipart: {
+      file: {
+        name: "product.png",
+        mimeType: "image/png",
+        buffer: Buffer.from(RED_PNG_BASE64, "base64"),
+      },
+    },
+    headers: { "X-CSRF-Token": csrfToken },
+  });
+  expect(upload.status()).toBe(201);
+  const media = await upload.json();
+  const name = `E2E product ${prefix} ${Date.now()}`;
+  const product = await request.post(`${API_URL}/api/v1/seller/products`, {
+    data: {
+      slug: `${prefix}-item-${Date.now()}`,
+      name_ar: name,
+      name_en: name,
+      price_cents: priceCents,
+      stock_quantity: 7,
+      status: "published",
+      image_media_ids: [media.id],
+    },
+    headers: { "X-CSRF-Token": csrfToken },
+  });
+  expect(product.status()).toBe(201);
+  const body = await product.json();
+  return { id: body.id, name, slug: body.slug, sellerEmail };
+}

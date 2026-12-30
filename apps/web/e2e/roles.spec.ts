@@ -43,6 +43,7 @@ test.describe("admin and support journeys", () => {
       ["/admin/products", "Product moderation"],
       ["/admin/settings", "System settings"],
       ["/admin/security", "Security monitoring"],
+      ["/admin/fraud", "Fraud signals"],
       ["/admin/commissions", "Commissions"],
       ["/admin/refunds", "Refunds"],
       ["/admin/audit", "Audit log"],
