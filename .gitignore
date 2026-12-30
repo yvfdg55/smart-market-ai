@@ -22,8 +22,8 @@ node_modules/
 .next/
 out/
 
-# Model weights and training artefacts stay on disk, never in git
-models/
+# Model weights and training artefacts stay on disk, never in git (root-level weights dir)
+/models/
 *.onnx
 *.pt
 *.safetensors
