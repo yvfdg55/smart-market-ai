@@ -44,6 +44,7 @@ from app.modules.promotions.router import admin_router as promotions_admin_route
 from app.modules.promotions.router import seller_router as promotions_seller_router
 from app.modules.questions.router import public_router as questions_public_router
 from app.modules.questions.router import seller_router as questions_seller_router
+from app.modules.reviews.router import admin_router as reviews_admin_router
 from app.modules.reviews.router import mine_router as reviews_mine_router
 from app.modules.reviews.router import router as reviews_router
 from app.modules.reviews.router import seller_router as reviews_seller_router
@@ -118,6 +119,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(reviews_router, prefix=settings.api_prefix)
     app.include_router(reviews_mine_router, prefix=settings.api_prefix)
     app.include_router(reviews_seller_router, prefix=settings.api_prefix)
+    app.include_router(reviews_admin_router, prefix=settings.api_prefix)
     app.include_router(addresses_router, prefix=settings.api_prefix)
     app.include_router(questions_public_router, prefix=settings.api_prefix)
     app.include_router(questions_seller_router, prefix=settings.api_prefix)

@@ -86,7 +86,11 @@ erDiagram
 | `product_images` | ربط الصور بوسائط | فريد `(product_id, media_id)` |
 | `product_embeddings` | متجه نصي 384 (pgvector + HNSW) | `product_id` PK، `store_id` للعزل |
 | `product_visual_embeddings` | بصمة بصرية 200 بُعداً | `product_id` PK، تُحدَّث عند تغيّر الصورة |
-| `product_reviews` | تقييمات المنتج | فريد `(product_id, customer_id)`، CHECK 1..5 |
+| `product_reviews` | تقييمات المنتج | فريد `(product_id, customer_id)`، CHECK 1..5، `is_verified_purchase`، حالة `published/hidden/rejected` وفقهرس `(product_id, status)` |
+| `review_images` | صور التقييم | فريد `(review_id, media_id)`، ملكية الوسائط للمُقيِّم |
+| `review_votes` | تصويت «مفيد» | مفتاح مركب `(review_id, user_id)` — صوت واحد لكل مستخدم |
+| `review_moderation` | سجل قرارات الإشراف | `from_status → to_status` مع المشرف والملاحظة |
+| `review_reports` | إبلاغات عن التقييمات | فريد `(review_id, reporter_id)`، حالة `open/resolved/dismissed` وفهرس `(status, created_at)` |
 | `product_questions` | أسئلة العملاء وإجابات البائع | `store_id` + `product_id` |
 | `wishlist_items` | المفضلة | فريد `(customer_id, product_id)` |
 | `media_assets` | وسائط محلية | SHA-256، نوع مفحوص بالبايتات، `store_id`/`owner_id` |
@@ -186,7 +190,7 @@ erDiagram
 
 ## 6. الترحيلات والبيانات المرجعية
 
-- السلسلة: `0001_baseline` → ... → `0010_agents` → `0011_database_integrity` (قيود CHECK، فهارس، `inventory_movements`، `order_status_history`، جداول القيد المزدوج مع مشغّل حماية) → **`0012_coupons_promotions`** (جداول الكوبونات والعروض + أعمدة وقيود الخصم في الطلبات).
+- السلسلة: `0001_baseline` → ... → `0010_agents` → `0011_database_integrity` (قيود CHECK، فهارس، `inventory_movements`، `order_status_history`، جداول القيد المزدوج مع مشغّل حماية) → `0012_coupons_promotions` (جداول الكوبونات والعروض + أعمدة وقيود الخصم في الطلبات) → **`0013_review_moderation`** (صور وتصويت وإبلاغ وإشراف التقييمات + علم الشراء الموثّق).
 - كل ترحيل له `downgrade` عملي؛ تم التحقق `upgrade/downgrade/upgrade` + `alembic check` بلا فروق على PostgreSQL 16.
 - بذور مرجعية: `scripts/seed_reference.py` — عملات (EGP/USD/SAR/AED) وتصنيفات جذرية (8) وإعدادات منصة، **idempotent** (قابل للتشغيل المتكرر بلا تكرار).
 - بيانات الاختبار: مُولَّدة داخل الاختبارات (لا بيانات إنتاج مزيفة)، والاختبارات تستخدم قاعدة SQLite معزولة لكل جلسة.
@@ -201,6 +205,7 @@ erDiagram
 | الملف | يغطي |
 |---|---|
 | `security-tests/test_database.py` (6) | قيود CHECK (سعر/مخزون/كمية/تقييم/نسبة/إجمالي الطلب)، مفاتيح أجنبية، قيود فرادة، حركات المخزون (إنشاء/بيع/تسوية/إرجاع)، سجل حالات الطلب الكامل، توازن القيد المزدوج والعكس عند الاسترداد ورفض غير المتوازن، idempotency سكربت البذور |
+| `security-tests/test_reviews_moderation.py` (4) | تقييم موثّق الشراء بالصور وملكيتها، تصويت مفيد واحد لكل مستخدم وعدّه، إبلاغ وإشراف إداري بفصل التقييم المخفي عن العام وسجل قرارات وتدقيق، حماية مسارات الإشراف بالإدارة+MFA |
 | `security-tests/test_coupons.py` (5) | كوبون نسبة مع حد أقصى يخفض الطلب والعمولة والدفتر، حدود الاستخدام الكلي ولكل عميل، الانتهاء والتعطيل، عزل كوبون المتجر، قيود المنتجات والحد الأدنى، استرداد متناسب مع الخصم، حماية مسارات الإدارة |
 | `security-tests/test_tenant_isolation.py` | عزل المتاجر عبر الـ API |
 | `security-tests/test_rls_postgres.py` | RLS على PostgreSQL (اختياري بلا PG) |
@@ -227,7 +232,7 @@ erDiagram
 | `coupons/promotions` | ✅ | `coupons/promotions/promotion_products/promotion_categories/coupon_redemptions` + تطبيق في checkout + API إدارة/بائع (بلا واجهة مستخدم؛ `promotion_rules` مطوية كأعمدة على الكوبون) |
 | مخزون متعدد المواقع/حجوزات/تنبيهات مخزّنة | ⚠️ مبسّط | موقع منطقي واحد وخصم ذري؛ تنبيهات المخزون تُحسب في `insights` |
 | تذاكر: مرفقات وإسناد وحالة | ⚠️ جزئي | `assigned_to` و`status` موجودان؛ لا جدول مرفقات/سجل حالة |
-| صور/تصويت/إشراف مراجعات | ⚠️ جزئي | التقييم والنص والفرادة؛ بلا صور/تصويت/إبلاغ |
+| صور/تصويت/إشراف/إبلاغ مراجعات | ✅ | `product_reviews` + `review_images/votes/moderation/reports`، علامة شراء موثّق، إخفاء/رفض إداري بصلاحية `admin.review.moderate` مع MFA وسجل قرارات، وواجهات إبلاغ/تصويت ومشاهدة — بلا `seller_reviews` منفصل (تقييم المتجر عبر المنتجات) ولا واجهة إشراف في اللوحات بعد |
 | جداول أحداث تحليلية (`user_events`, `search_queries`...) | ⚠️ جزئي | التحليلات تُحسب لحظياً في `insights/analytics`؛ لا تخزين أحداث الاستخدام بعد |
 | إصدارات الوكلاء وقوالب النصوص وتقييماتها | ⚠️ جزئي | `agent_runs/steps/proposals/memory` + سجل نماذج كود؛ لا `prompt_templates`/versions |
 | وضع مساهمات مستقبلية | — | البنود ❌/⚠️ أعلاه مسجلة بوضوح ولا يُدّعى اكتمالها |

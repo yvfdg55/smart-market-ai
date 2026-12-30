@@ -210,7 +210,8 @@ npm run test:e2e             # رحلات المتصفح (Playwright) + فحوص
 - [x] `scripts/seed_reference.py` بذور مرجعية idempotent (4 عملات، 8 تصنيفات، إعدادات المنصة) مُتحقَّقة على SQLite وPostgreSQL
 - [x] 6 اختبارات قاعدة بيانات جديدة في `security-tests/test_database.py` (قيود CHECK/FK/UNIQUE، حركات المخزون، سجل الحالات، توازن القيد المزدوج والعكس، رفض المعاملة غير المتوازنة، idempotency البذور) — الإجمالي 108 pytest ناجح + 2 متخطيان، وفحص حي على PostgreSQL 16 تحقق من توازن الدفتر ورفض تعديل السجلات والقيود
 - [x] الكوبونات والعروض (ترحيل `0012_coupons_promotions`): 5 جداول + خصم محسوب على الخادم في checkout مع توزيع على الطلبات الفرعية والعمولة، حدود استخدام كلية/لكل عميل مقفلة بصف الكوبون، نطاق متجر/منصة وقيود منتجات/تصنيفات، استرداد متناسب مع الخصم، ومسارات `/admin/coupons` و`/seller/coupons` — 5 اختبارات في `security-tests/test_coupons.py` (الإجمالي 113 pytest ناجح + 2 متخطيان)
-- [ ] فجوات معلنة في قسم المطابقة بـ`docs/DATABASE.md`: صور وتصويت وإشراف مراجعات، أحداث تحليلية مخزّنة، مخزون متعدد المواقع وحجوزات، جداول RBAC علائقية، مرفقات تذاكر — لم تُدّعَ كمكتملة
+- [x] التقييمات الموسّعة (ترحيل `0013_review_moderation`): `review_images` و`review_votes` و`review_moderation` و`review_reports` + `is_verified_purchase` وحالة `published/hidden/rejected`، تصويت مفيد واحد لكل مستخدم، إبلاغ بمنع التكرار، إشراف إداري بصلاحية `admin.review.moderate` مع سجل قرارات وتدقيق، و4 اختبارات في `security-tests/test_reviews_moderation.py` (الإجمالي 117 pytest ناجح + 2 متخطيان)
+- [ ] فجوات معلنة في قسم المطابقة بـ`docs/DATABASE.md`: أحداث تحليلية مخزّنة، مخزون متعدد المواقع وحجوزات، جداول RBAC علائقية، مرفقات تذاكر، `seller_reviews` منفصل — لم تُدّعَ كمكتملة
 
 ## Next phases
 
