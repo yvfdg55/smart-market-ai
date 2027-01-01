@@ -50,6 +50,7 @@ class LedgerTransaction(Base):
     __tablename__ = "ledger_transactions"
     __table_args__ = (
         CheckConstraint("kind IN ('sale', 'refund')", name="ck_ledger_transactions_kind"),
+        UniqueConstraint("idempotency_key", name="uq_ledger_transactions_idempotency_key"),
         Index("ix_ledger_transactions_store_created", "store_id", "created_at"),
     )
 
@@ -60,6 +61,7 @@ class LedgerTransaction(Base):
     store_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("stores.id", ondelete="SET NULL"), index=True)
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
     memo: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    idempotency_key: Mapped[str | None] = mapped_column(String(128))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 

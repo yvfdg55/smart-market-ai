@@ -152,3 +152,22 @@ async def test_refund_retries_with_same_key_and_reports_refunded() -> None:
     assert result.status == "refunded"
     assert result.provider_ref == "re_1"
     assert transport.keys == ["refund-9", "refund-9"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"status": "refunded"},
+        {"status": "refunded", "refund_id": ""},
+        {"status": "refunded", "provider_ref": "   "},
+    ],
+)
+@pytest.mark.asyncio
+async def test_refund_success_requires_nonempty_provider_reference(body: dict[str, str]) -> None:
+    provider = _provider(_ScriptedTransport([httpx.Response(200, json=body)]))
+    with pytest.raises(ApiError) as excinfo:
+        await provider.refund(
+            payment_ref="ch_1", amount_cents=2500, currency="EGP", idempotency_key="refund-no-ref"
+        )
+    assert excinfo.value.status_code == 502
+    assert excinfo.value.code == "payment_gateway_error"

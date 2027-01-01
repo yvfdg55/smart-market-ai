@@ -223,6 +223,8 @@ class HttpPaymentProvider:
             return RefundResult(
                 status="failed", provider_ref=provider_ref, decline_code=str(decline_code or "declined")
             )
+        if not provider_ref.strip():
+            raise ApiError(502, "payment_gateway_error", "The payment gateway returned no refund reference")
         return RefundResult(status="refunded", provider_ref=provider_ref)
 
 

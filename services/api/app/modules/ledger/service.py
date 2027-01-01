@@ -93,6 +93,7 @@ async def post_transaction(
     suborder_id: uuid.UUID | None = None,
     store_id: uuid.UUID | None = None,
     memo: str = "",
+    idempotency_key: str | None = None,
 ) -> LedgerTransaction:
     """Post one balanced transaction; raises ``unbalanced_ledger`` otherwise."""
     if kind not in {"sale", "refund"}:
@@ -118,6 +119,39 @@ async def post_transaction(
             f"Debit total {debit_total} does not match credit total {credit_total}",
         )
 
+    if idempotency_key is not None:
+        if not idempotency_key or len(idempotency_key) > 128:
+            raise ApiError(422, "invalid_idempotency_key", "Ledger idempotency key must be 1-128 characters")
+        existing = (
+            await session.execute(
+                select(LedgerTransaction).where(LedgerTransaction.idempotency_key == idempotency_key)
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            existing_lines = (
+                await session.execute(
+                    select(LedgerAccount.code, LedgerLine.side, LedgerLine.amount_cents)
+                    .join(LedgerLine, LedgerLine.account_id == LedgerAccount.id)
+                    .where(LedgerLine.transaction_id == existing.id)
+                )
+            ).all()
+            expected_lines = sorted((line.account_code, line.side, line.amount_cents) for line in lines)
+            if (
+                existing.kind != kind
+                or existing.currency != currency
+                or existing.order_id != order_id
+                or existing.suborder_id != suborder_id
+                or existing.store_id != store_id
+                or existing.memo != memo[:200]
+                or sorted(existing_lines) != expected_lines
+            ):
+                raise ApiError(
+                    409,
+                    "ledger_idempotency_conflict",
+                    "Ledger idempotency key was already used for a different transaction",
+                )
+            return existing
+
     transaction = LedgerTransaction(
         kind=kind,
         order_id=order_id,
@@ -125,6 +159,7 @@ async def post_transaction(
         store_id=store_id,
         currency=currency,
         memo=memo[:200],
+        idempotency_key=idempotency_key,
     )
     session.add(transaction)
     await session.flush()

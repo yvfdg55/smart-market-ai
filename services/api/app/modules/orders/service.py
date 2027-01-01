@@ -316,6 +316,8 @@ async def pay_order(session: AsyncSession, order: Order, *, idempotency_key: str
             currency=order.currency,
             idempotency_key=provider_key,
         )
+        if result.status == CAPTURED and not result.provider_ref.strip():
+            raise ApiError(502, "payment_gateway_error", "The payment gateway returned no charge reference")
         if existing is None:
             payment_row = Payment(
                 order_id=order.id,
@@ -355,6 +357,8 @@ async def pay_order(session: AsyncSession, order: Order, *, idempotency_key: str
             await session.flush()
         result_status = result.status
 
+    if result_status == CAPTURED and not (payment_row.provider_ref or "").strip():
+        raise ApiError(502, "payment_gateway_error", "A captured payment must have a provider reference")
     if result_status == REQUIRES_ACTION:
         raise ApiError(402, "payment_requires_action", "The payment needs additional customer action")
     if result_status != CAPTURED:
@@ -414,6 +418,7 @@ async def pay_order(session: AsyncSession, order: Order, *, idempotency_key: str
             store_id=suborder.store_id,
             lines=sale_lines,
             memo="Order sale",
+            idempotency_key=f"sale:{payment_row.id}:{suborder.id}",
         )
         owner_id = await _store_owner(session, suborder.store_id)
         if owner_id is not None:
@@ -607,18 +612,27 @@ async def request_return(
     return request
 
 
-def _refundable_amount(suborder: Suborder, item: OrderItem, quantity: int) -> tuple[int, int]:
-    """(refundable, commission_reversal) for ``quantity`` returned units."""
+def _refundable_amount(
+    suborder: Suborder,
+    item: OrderItem,
+    quantity: int,
+    *,
+    previously_refunded_quantity: int = 0,
+) -> tuple[int, int]:
+    """Return the incremental cents and commission for returned units.
+
+    Cumulative integer allocation preserves every cent of a discounted line
+    when its units are returned in separate requests.
+    """
     if suborder.discount_cents > 0 and suborder.subtotal_cents > 0:
         discounted_line = (
             item.line_total_cents * (suborder.subtotal_cents - suborder.discount_cents) // suborder.subtotal_cents
         )
     else:
         discounted_line = item.line_total_cents
-    per_unit = discounted_line // item.quantity if item.quantity else 0
-    refundable = per_unit * quantity
-    if quantity == item.quantity:
-        refundable = discounted_line
+    prior = min(max(previously_refunded_quantity, 0), item.quantity)
+    after = min(item.quantity, prior + quantity)
+    refundable = (discounted_line * after // item.quantity) - (discounted_line * prior // item.quantity)
     commission_reversal = (refundable * suborder.commission_rate_bps + 5000) // 10000
     return refundable, commission_reversal
 
@@ -633,13 +647,20 @@ async def decide_return(
     and the return has not been finalized yet. Re-deciding a refunded
     return simply returns it unchanged.
     """
-    locked = (
+    candidate = await session.get(ReturnRequest, return_id)
+    if candidate is None or candidate.store_id != store_id:
+        raise ApiError(404, "not_found", "Return request not found")
+    # Use the same order -> payment lock order as manual refunds. Locking the
+    # return row first can deadlock with a manual refund that holds the order.
+    order = await session.get(Order, candidate.order_id, populate_existing=True, with_for_update=True)
+    if order is None:
+        raise ApiError(404, "not_found", "Return request not found")
+    request = (
         await session.execute(
             select(ReturnRequest).where(ReturnRequest.id == return_id).with_for_update()
         )
     ).scalar_one_or_none()
-    request = locked
-    if request is None or request.store_id != store_id:
+    if request is None or request.store_id != store_id or request.order_id != order.id:
         raise ApiError(404, "not_found", "Return request not found")
     if request.status == "refunded":
         return request
@@ -660,16 +681,44 @@ async def decide_return(
 
     item = await session.get(OrderItem, request.order_item_id)
     suborder = await session.get(Suborder, item.suborder_id) if item is not None else None
-    order = await session.get(Order, request.order_id)
-    if item is None or suborder is None or order is None:
+    if item is None or suborder is None or suborder.order_id != order.id:
         raise ApiError(404, "not_found", "Order item not found")
 
+    payment = await captured_payment_for_order(session, order.id)
+    previously_refunded_quantity = int(
+        (
+            await session.execute(
+                select(func.coalesce(func.sum(ReturnRequest.quantity), 0)).where(
+                    ReturnRequest.order_item_id == item.id,
+                    ReturnRequest.status == "refunded",
+                )
+            )
+        ).scalar_one()
+        or 0
+    )
     quantity = request.quantity or item.quantity
-    refundable_line, commission_reversal = _refundable_amount(suborder, item, quantity)
+    refundable_line, commission_reversal = _refundable_amount(
+        suborder,
+        item,
+        quantity,
+        previously_refunded_quantity=previously_refunded_quantity,
+    )
     if refundable_line <= 0:
         raise ApiError(422, "invalid_amount", "Nothing refundable for this return")
-
-    payment = await captured_payment_for_order(session, order.id)
+    commission_already_reversed = int(
+        (
+            await session.execute(
+                select(func.coalesce(func.sum(LedgerEntry.amount_cents), 0)).where(
+                    LedgerEntry.suborder_id == suborder.id,
+                    LedgerEntry.entry_type == "commission_reversal",
+                )
+            )
+        ).scalar_one()
+        or 0
+    )
+    commission_reversal = min(
+        max(0, suborder.commission_cents - commission_already_reversed), commission_reversal
+    )
     refund = await execute_refund(
         session,
         payment=payment,
@@ -738,6 +787,7 @@ async def decide_return(
             store_id=suborder.store_id,
             lines=refund_lines,
             memo="Return refund",
+            idempotency_key=f"refund:{refund.id}:{suborder.id}",
         )
 
         if item.variant_id is not None:
@@ -898,8 +948,10 @@ async def refund_order_amount(
                 store_id=suborder.store_id,
                 lines=lines,
                 memo="Manual refund",
+                idempotency_key=f"refund:{refund.id}:{suborder.id}",
             )
             remaining -= share
+        await _refresh_manual_refund_states(session, order.id)
     await _refresh_order_status(session, order.id)
     await session.flush()
     return refund
@@ -910,8 +962,20 @@ async def _refresh_suborder_refund_state(session: AsyncSession, suborder_id: uui
     if suborder is None:
         return
     previous = suborder.status
+    refunded_cents = int(
+        (
+            await session.execute(
+                select(func.coalesce(func.sum(-LedgerEntry.amount_cents), 0)).where(
+                    LedgerEntry.suborder_id == suborder.id,
+                    LedgerEntry.entry_type == "refund",
+                    LedgerEntry.amount_cents < 0,
+                )
+            )
+        ).scalar_one()
+        or 0
+    )
     items = list((await session.execute(select(OrderItem).where(OrderItem.suborder_id == suborder_id))).scalars())
-    refunded = list(
+    returned_quantities = list(
         (
             await session.execute(
                 select(ReturnRequest.order_item_id, ReturnRequest.quantity).where(
@@ -921,15 +985,17 @@ async def _refresh_suborder_refund_state(session: AsyncSession, suborder_id: uui
             )
         ).all()
     )
-    refunded_qty: dict[uuid.UUID, int] = defaultdict(int)
-    for item_id, qty in refunded:
-        refunded_qty[item_id] += int(qty or 0)
-    fully = all(refunded_qty.get(item.id, 0) >= item.quantity for item in items) if items else False
-    partially = any(refunded_qty.get(item.id, 0) > 0 for item in items)
+    returned_by_item: dict[uuid.UUID, int] = defaultdict(int)
+    for item_id, quantity in returned_quantities:
+        returned_by_item[item_id] += int(quantity or 0)
+    all_units_returned = bool(items) and all(
+        returned_by_item.get(item.id, 0) >= item.quantity for item in items
+    )
+    any_units_returned = any(returned_by_item.get(item.id, 0) > 0 for item in items)
     new_status = previous
-    if fully:
+    if all_units_returned or refunded_cents >= suborder.total_cents:
         new_status = "refunded"
-    elif partially:
+    elif any_units_returned or refunded_cents > 0:
         new_status = "partially_refunded"
     if new_status != previous:
         suborder.status = new_status
@@ -978,3 +1044,10 @@ async def _refresh_order_status(session: AsyncSession, order_id: uuid.UUID) -> N
             to_status=new_status,
             note="aggregated from suborders",
         )
+
+
+async def _refresh_manual_refund_states(session: AsyncSession, order_id: uuid.UUID) -> None:
+    """Derive suborder refund states from posted monetary ledger entries."""
+    suborders = list((await session.execute(select(Suborder).where(Suborder.order_id == order_id))).scalars())
+    for suborder in suborders:
+        await _refresh_suborder_refund_state(session, suborder.id)

@@ -238,30 +238,54 @@ async def expire_due_reservations(session: AsyncSession, *, now=None) -> int:
     from app.modules.orders.models import Order, Suborder
 
     moment = now or utcnow()
-    rows = list(
+    due_order_ids = sorted(
         (
             await session.execute(
-                select(StockReservation)
+                select(StockReservation.order_id)
                 .where(
                     StockReservation.released_at.is_(None),
                     StockReservation.consumed_at.is_(None),
+                    StockReservation.expires_at <= moment,
                 )
-                .with_for_update(skip_locked=True)
+                .distinct()
             )
         ).scalars()
     )
     released = 0
-    affected_orders: set[uuid.UUID] = set()
-    for row in rows:
-        if ensure_utc(row.expires_at) > moment:
-            continue
-        if await release_reservation(session, row.id, reason="expired"):
-            released += 1
-            affected_orders.add(row.order_id)
-    for order_id in affected_orders:
-        order = await session.get(Order, order_id)
+    for order_id in due_order_ids:
+        # Match pay_order/cancel_order lock ordering (order before holds).
+        # Locking a reservation first can deadlock with payment capture, which
+        # holds the order while consuming the same reservation rows.
+        order = (
+            await session.execute(
+                select(Order)
+                .where(Order.id == order_id)
+                .execution_options(populate_existing=True)
+                .with_for_update(skip_locked=True)
+            )
+        ).scalar_one_or_none()
         if order is None or order.status != "pending_payment":
             continue
+        if order.payment_expires_at is not None and ensure_utc(order.payment_expires_at) > moment:
+            continue
+        rows = list(
+            (
+                await session.execute(
+                    select(StockReservation)
+                    .where(
+                        StockReservation.order_id == order_id,
+                        StockReservation.released_at.is_(None),
+                        StockReservation.consumed_at.is_(None),
+                    )
+                    .with_for_update()
+                )
+            ).scalars()
+        )
+        if not rows or not any(ensure_utc(row.expires_at) <= moment for row in rows):
+            continue
+        for row in rows:
+            if await release_reservation(session, row.id, reason="expired"):
+                released += 1
         suborders = list(
             (await session.execute(select(Suborder).where(Suborder.order_id == order.id))).scalars()
         )

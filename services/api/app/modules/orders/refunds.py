@@ -18,7 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ApiError
-from app.modules.orders.models import Payment, Refund
+from app.modules.orders.models import Order, Payment, Refund
 from app.modules.orders.payments import get_provider
 
 
@@ -53,6 +53,9 @@ async def captured_payment_for_order(session: AsyncSession, order_id: uuid.UUID)
     ).scalars().first()
     if payment is None:
         raise ApiError(409, "payment_not_captured", "This order has no captured payment to refund")
+    order = await session.get(Order, order_id)
+    if order is None or payment.amount_cents != order.total_cents or payment.currency != order.currency:
+        raise ApiError(409, "payment_mismatch", "The captured payment does not match the order amount and currency")
     return payment
 
 
@@ -90,20 +93,6 @@ async def execute_refund(
         refund = existing
         refund.attempts += 1
     else:
-        already = await _confirmed_refunded_total(session, payment.id)
-        # Pending refunds for other operations also reserve headroom.
-        pending = int(
-            (
-                await session.execute(
-                    select(func.coalesce(func.sum(Refund.amount_cents), 0)).where(
-                        Refund.payment_id == payment.id, Refund.status == "pending"
-                    )
-                )
-            ).scalar_one()
-            or 0
-        )
-        if already + pending + amount_cents > payment.amount_cents:
-            raise ApiError(409, "refund_exceeds_payment", "Refund exceeds the captured payment amount")
         provider = get_provider()
         refund = Refund(
             payment_id=payment.id,
@@ -120,6 +109,26 @@ async def execute_refund(
         session.add(refund)
         await session.flush()
 
+    if currency != payment.currency:
+        raise ApiError(409, "currency_mismatch", "Refund currency must match the captured payment")
+    already = await _confirmed_refunded_total(session, payment.id)
+    # A failed refund releases its reservation. When it is retried later,
+    # count its amount again while excluding this same row from pending sums.
+    pending = int(
+        (
+            await session.execute(
+                select(func.coalesce(func.sum(Refund.amount_cents), 0)).where(
+                    Refund.payment_id == payment.id,
+                    Refund.status == "pending",
+                    Refund.id != refund.id,
+                )
+            )
+        ).scalar_one()
+        or 0
+    )
+    if already + pending + amount_cents > payment.amount_cents:
+        raise ApiError(409, "refund_exceeds_payment", "Refund exceeds the captured payment amount")
+
     if not payment.provider_ref:
         raise ApiError(409, "payment_not_captured", "This order has no captured payment to refund")
     provider = get_provider()
@@ -129,6 +138,8 @@ async def execute_refund(
         currency=currency,
         idempotency_key=idempotency_key,
     )
+    if result.status == "refunded" and not result.provider_ref.strip():
+        raise ApiError(502, "payment_gateway_error", "The payment gateway returned no refund reference")
     refund.provider = provider.name
     refund.provider_ref = result.provider_ref or refund.provider_ref
     refund.decline_code = result.decline_code

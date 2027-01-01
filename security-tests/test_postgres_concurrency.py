@@ -365,3 +365,73 @@ async def test_concurrent_reservations_never_oversell_on_postgres() -> None:
         assert product.stock_quantity == 1  # 10 - 3*3, never negative
     finally:
         await _cleanup(migrator_factory, ids)
+
+
+@pytest.mark.asyncio
+async def test_payment_racing_reservation_expiry_has_one_consistent_outcome_on_postgres(pg_provider) -> None:
+    from app.modules.inventory.service import expire_due_reservations
+
+    app_factory = _session_factory(APP_URL)
+    migrator_factory = _session_factory(MIGRATOR_URL)
+    ids = await _seed_world(migrator_factory)
+    try:
+        async with migrator_factory() as session:
+            await reserve_stock_line(
+                session,
+                order_id=ids["order"],
+                order_item_id=ids["item"],
+                store_id=ids["store"],
+                product_id=ids["product"],
+                variant_id=None,
+                quantity=1,
+                ttl_minutes=30,
+            )
+            await session.commit()
+
+        async def pay() -> str:
+            async with app_factory() as session:
+                order = await session.get(Order, ids["order"])
+                try:
+                    result = await orders_service.pay_order(session, order)
+                    await session.commit()
+                    return result.status
+                except ApiError as exc:
+                    await session.rollback()
+                    return f"rejected:{exc.code}"
+
+        async def expire() -> int:
+            async with app_factory() as session:
+                released = await expire_due_reservations(session, now=utcnow() + timedelta(hours=2))
+                await session.commit()
+                return released
+
+        pay_result, released_count = await asyncio.wait_for(
+            asyncio.gather(pay(), expire()), timeout=10
+        )
+        async with app_factory() as session:
+            order = await session.get(Order, ids["order"])
+            payment = (
+                await session.execute(select(Payment).where(Payment.order_id == ids["order"]))
+            ).scalar_one_or_none()
+            reservation = (
+                await session.execute(
+                    select(StockReservation).where(StockReservation.order_id == ids["order"])
+                )
+            ).scalar_one()
+            product = await session.get(Product, ids["product"])
+
+        if order.status == "paid":
+            assert pay_result == "paid"
+            assert released_count == 0
+            assert payment is not None and payment.status == "captured"
+            assert reservation.consumed_at is not None and reservation.released_at is None
+            assert product.stock_quantity == 9
+        else:
+            assert order.status == "cancelled"
+            assert pay_result == "rejected:invalid_state"
+            assert released_count == 1
+            assert payment is None
+            assert reservation.released_at is not None and reservation.consumed_at is None
+            assert product.stock_quantity == 10
+    finally:
+        await _cleanup(migrator_factory, ids)

@@ -353,6 +353,53 @@ def test_unbalanced_ledger_transaction_is_rejected() -> None:
     assert asyncio.run(attempt()) == "unbalanced_ledger"
 
 
+def test_ledger_idempotency_key_prevents_duplicate_or_changed_posting() -> None:
+    from app.core.db import get_sessionmaker
+    from app.core.errors import ApiError
+    from app.modules.ledger.models import LedgerTransaction
+    from app.modules.ledger.service import LineInput, post_transaction
+    from sqlalchemy import func, select
+
+    key = f"ledger-regression-{uuid.uuid4()}"
+
+    async def attempt() -> tuple[uuid.UUID, int, str | None]:
+        async with get_sessionmaker()() as session:
+            lines = [LineInput("platform:cash", "debit", 250),
+                     LineInput("platform:commission_revenue", "credit", 250)]
+            first = await post_transaction(
+                session, kind="sale", currency="EGP", lines=lines, memo="Regression", idempotency_key=key
+            )
+            replay = await post_transaction(
+                session, kind="sale", currency="EGP", lines=lines, memo="Regression", idempotency_key=key
+            )
+            assert replay.id == first.id
+            await session.flush()
+            count = await session.scalar(
+                select(func.count(LedgerTransaction.id)).where(LedgerTransaction.idempotency_key == key)
+            )
+            conflict = None
+            try:
+                await post_transaction(
+                    session,
+                    kind="sale",
+                    currency="EGP",
+                    lines=[
+                        LineInput("platform:cash", "debit", 300),
+                        LineInput("platform:commission_revenue", "credit", 300),
+                    ],
+                    memo="Regression",
+                    idempotency_key=key,
+                )
+            except ApiError as exc:
+                conflict = exc.code
+            await session.commit()
+            return first.id, int(count or 0), conflict
+
+    _, count, conflict = asyncio.run(attempt())
+    assert count == 1
+    assert conflict == "ledger_idempotency_conflict"
+
+
 def test_reference_seed_script_is_idempotent(app) -> None:
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     script = os.path.join(root, "scripts", "seed_reference.py")

@@ -385,6 +385,65 @@ def test_partial_return_refunds_only_returned_units(app, fake_provider) -> None:
         connection.close()
 
 
+def test_failed_refund_retry_still_obeys_remaining_payment_cap(app, fake_provider) -> None:
+    order, seller, stoken, customer, ctoken, _product = world(app)
+    assert _pay(customer, ctoken, order["id"]).status_code == 200
+    item = order["suborders"][0]["items"][0]
+    created = customer.post(
+        f"{API}/orders/items/{item['id']}/returns",
+        json={"reason": "Broken", "quantity": 1},
+        headers=csrf(ctoken),
+    ).json()
+    fake_provider.fail_refunds = 1
+    failed = seller.patch(
+        f"{API}/seller/returns/{created['id']}", json={"decision": "approve"}, headers=csrf(stoken)
+    )
+    assert failed.status_code == 502, failed.text
+
+    admin = TestClient(app)
+    from testsupport import register_and_login
+
+    _, atoken = register_and_login(admin, "refund-cap-admin@example.com")
+    set_role("refund-cap-admin@example.com", "ADMIN")
+    connection = _db()
+    try:
+        connection.execute(
+            "UPDATE users SET mfa_enabled = 1 WHERE email = 'refund-cap-admin@example.com'"
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    consume_most = order["total_cents"] - 4000
+    manual = admin.post(
+        f"{API}/admin/orders/{order['id']}/refund",
+        json={"amount_cents": consume_most, "idempotency_key": "failed-retry-cap-manual", "reason": "Adjustment"},
+        headers=csrf(atoken),
+    )
+    assert manual.status_code == 200, manual.text
+    retry = seller.patch(
+        f"{API}/seller/returns/{created['id']}", json={"decision": "approve"}, headers=csrf(stoken)
+    )
+    assert retry.status_code == 409, retry.text
+    assert retry.json()["error"]["code"] == "refund_exceeds_payment"
+    assert fake_provider.refund_calls == 2  # failure and manual refund; retry rejected locally
+
+
+def test_partial_unit_refunds_preserve_all_discounted_cents() -> None:
+    from types import SimpleNamespace
+
+    from app.modules.orders.service import _refundable_amount
+
+    suborder = SimpleNamespace(discount_cents=0, subtotal_cents=100, commission_rate_bps=0)
+    item = SimpleNamespace(line_total_cents=100, quantity=3)
+    pieces = [
+        _refundable_amount(suborder, item, 1, previously_refunded_quantity=previous)[0]
+        for previous in (0, 1, 2)
+    ]
+    assert pieces == [33, 33, 34]
+    assert sum(pieces) == 100
+
+
 def test_failed_provider_refund_moves_no_money_and_can_retry(app, fake_provider) -> None:
     order, seller, stoken, customer, ctoken, product = world(app)
     assert _pay(customer, ctoken, order["id"]).status_code == 200
@@ -526,8 +585,16 @@ def test_full_manual_refund_never_reverses_more_than_original_commission(app, fa
             "WHERE order_id = ? AND entry_type = 'commission'",
             (uuid.UUID(order["id"]).hex,),
         ).fetchone()[0]
+        order_status = connection.execute(
+            "SELECT status FROM orders WHERE id = ?", (uuid.UUID(order["id"]).hex,)
+        ).fetchone()[0]
+        suborder_status = connection.execute(
+            "SELECT status FROM suborders WHERE order_id = ?", (uuid.UUID(order["id"]).hex,)
+        ).fetchone()[0]
         assert reversal <= commission
         assert reversal == sale_commission == commission
+        assert order_status == "refunded"
+        assert suborder_status == "refunded"
     finally:
         connection.close()
 
