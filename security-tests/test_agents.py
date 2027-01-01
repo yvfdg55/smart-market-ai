@@ -293,7 +293,7 @@ def test_agent_access_boundaries_and_tenant_isolation(app) -> None:
     assert seller_a.get(f"{API}/ai/agents/runs/{run_id}").status_code == 200
     assert seller_b.get(f"{API}/ai/agents/runs/{run_id}").status_code == 404
     assert customer.get(f"{API}/ai/agents/runs/{run_id}").status_code == 404
-    inventory_a = set(item["product_id"] for item in run_a.json()["result"]["actionable"])
+    inventory_a = {item["product_id"] for item in run_a.json()["result"]["actionable"]}
     inventory_b = {
         item["product_id"]
         for item in _run(seller_b, token_b, "pricing").json()["result"]["actionable"]

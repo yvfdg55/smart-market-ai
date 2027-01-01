@@ -9,7 +9,15 @@ import uuid
 import pyotp
 from fastapi.testclient import TestClient
 
-from testsupport import API, create_product, csrf, make_customer, make_seller, register_and_login, set_role
+from testsupport import (
+    API,
+    create_product,
+    csrf,
+    make_customer,
+    make_seller,
+    register_and_login,
+    set_role,
+)
 
 SHIPPING = {
     "name": "Customer Name",

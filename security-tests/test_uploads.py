@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from testsupport import API, csrf, register_and_login
 
+
 def _png_bytes() -> bytes:
     from io import BytesIO
 

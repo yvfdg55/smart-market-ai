@@ -11,7 +11,15 @@ import pyotp
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from testsupport import API, create_product, csrf, make_customer, make_seller, register_and_login, set_role
+from testsupport import (
+    API,
+    create_product,
+    csrf,
+    make_customer,
+    make_seller,
+    register_and_login,
+    set_role,
+)
 
 SHIPPING = {
     "name": "Customer Name",
@@ -226,7 +234,7 @@ def test_review_reports_and_admin_moderation_with_history(app) -> None:
 
 def test_moderation_endpoints_require_admin_role_and_mfa(app) -> None:
     admin_no_mfa = TestClient(app)
-    _, token = register_and_login(admin_no_mfa, "rm-nomfa@example.com", role="CUSTOMER")
+    _, _token = register_and_login(admin_no_mfa, "rm-nomfa@example.com", role="CUSTOMER")
     set_role("rm-nomfa@example.com", "ADMIN")
     assert admin_no_mfa.get(f"{API}/admin/reviews/reports").status_code == 403
     customer, ctoken = make_customer(app, "rm-cust@example.com")

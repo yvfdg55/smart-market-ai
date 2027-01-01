@@ -71,7 +71,7 @@ def test_local_models_registry_lists_only_offline_components(app) -> None:
     assert customer.post(f"{API}/admin/models/hash-ngram-384-v1/verify", headers=csrf(ctoken)).status_code == 403
 
     no_mfa = TestClient(app)
-    _, token = register_and_login(no_mfa, "ops-admin-nomfa@example.com", role="CUSTOMER")
+    _, _token = register_and_login(no_mfa, "ops-admin-nomfa@example.com", role="CUSTOMER")
     set_role("ops-admin-nomfa@example.com", "ADMIN")
     assert no_mfa.get(f"{API}/admin/models").status_code == 403
 
