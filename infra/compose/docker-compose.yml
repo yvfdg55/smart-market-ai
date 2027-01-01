@@ -146,6 +146,7 @@ services:
       - app.workers.celery_app
       - worker
       - --beat
+      - --schedule=/var/lib/smart-market/celery/celerybeat-schedule
       - --loglevel=info
       - -Q
       - indexing,maintenance
@@ -177,6 +178,8 @@ services:
         condition: service_completed_successfully
     read_only: true
     tmpfs: [/tmp]
+    volumes:
+      - celery_beat_state:/var/lib/smart-market/celery
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
     healthcheck:
@@ -264,6 +267,7 @@ volumes:
   rabbitmq_data:
   mail_data:
   media_data:
+  celery_beat_state:
 
 networks:
   edge:
