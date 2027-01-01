@@ -152,6 +152,6 @@ jobs:
           sed -i 's/^SMA_FIELD_ENCRYPTION_KEY=.*/SMA_FIELD_ENCRYPTION_KEY=4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f/' .env
           docker compose --env-file .env -f infra/compose/docker-compose.yml config --quiet
       - name: Validate Nginx configuration
-        run: docker run --rm -v "$PWD/infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" nginx:1.27-alpine nginx -t
+        run: docker run --rm --add-host api:127.0.0.1 --add-host web:127.0.0.1 -v "$PWD/infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" nginx:1.27-alpine nginx -t
       - name: Validate backup and restore scripts
         run: bash -n scripts/backup.sh scripts/restore.sh
