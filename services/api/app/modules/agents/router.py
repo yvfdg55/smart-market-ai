@@ -15,6 +15,7 @@ from app.core.db import get_db
 from app.core.errors import ApiError
 from app.modules.agents import policies, service
 from app.modules.identity.deps import AuthContext, AuthDep
+from app.modules.identity.rbac import Role
 from app.modules.media.router import sniff_content_type
 
 router = APIRouter(prefix="/ai/agents", tags=["agents"])
@@ -23,6 +24,11 @@ DB = Annotated[AsyncSession, Depends(get_db)]
 MAX_VISUAL_UPLOAD_BYTES = 2 * 1024 * 1024
 AGENT_RUN_LIMIT = 60
 VISUAL_SEARCH_LIMIT = 30
+
+
+def _require_admin_mfa(auth: AuthContext) -> None:
+    if Role(auth.user.role) in {Role.ADMIN, Role.SUPER_ADMIN} and not auth.user.mfa_enabled:
+        raise ApiError(403, "mfa_required", "Enable two-factor authentication to access administrative agent data")
 
 
 async def _within_limit(scope: str, request: Request, auth: AuthContext, limit: int) -> bool:
@@ -91,6 +97,7 @@ async def list_runs_endpoint(
     session: DB,
     limit: int = 20,
 ) -> dict[str, Any]:
+    _require_admin_mfa(auth)
     limit = max(1, min(limit, 50))
     runs = await service.list_runs(session, auth, limit=limit)
     return {
@@ -112,6 +119,7 @@ async def list_runs_endpoint(
 
 @router.get("/runs/{run_id}")
 async def get_run_endpoint(run_id: uuid.UUID, auth: AuthDep, session: DB) -> dict[str, Any]:
+    _require_admin_mfa(auth)
     run = await service.get_run(session, auth, run_id)
     steps = await service.list_steps(session, run.id)
     proposals = await service.list_run_proposals(session, run.id)
@@ -139,6 +147,7 @@ async def list_proposals_endpoint(
     status: Literal["pending", "approved", "rejected"] | None = None,
     limit: int = 50,
 ) -> dict[str, Any]:
+    _require_admin_mfa(auth)
     proposals = await service.list_proposals(session, auth, status=status, limit=max(1, min(limit, 100)))
     return {"proposals": [service.serialize_proposal(proposal) for proposal in proposals]}
 
@@ -151,6 +160,7 @@ async def decide_proposal_endpoint(
     auth: AuthDep,
     session: DB,
 ) -> dict[str, Any]:
+    _require_admin_mfa(auth)
     proposal = await service.decide_proposal(
         session,
         auth=auth,

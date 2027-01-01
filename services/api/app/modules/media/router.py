@@ -157,6 +157,8 @@ async def download_media(
 
     is_owner = auth is not None and asset.owner_id == auth.user.id
     is_admin = auth is not None and Role(auth.user.role) in _ALLOWED_ROLES_FOR_ANY_DOWNLOAD
+    if is_admin and auth is not None and not auth.user.mfa_enabled:
+        raise ApiError(403, "mfa_required", "Enable two-factor authentication to access administrative media")
     is_public = False
     if not (is_owner or is_admin) and asset.content_type.startswith("image/"):
         is_public = await _is_public_storefront_image(session, asset.id)

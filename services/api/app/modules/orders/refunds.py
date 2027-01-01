@@ -76,6 +76,15 @@ async def execute_refund(
         await session.execute(select(Refund).where(Refund.idempotency_key == idempotency_key))
     ).scalar_one_or_none()
     if existing is not None:
+        if (
+            existing.payment_id != payment.id
+            or existing.order_id != order_id
+            or existing.suborder_id != suborder_id
+            or existing.return_request_id != return_request_id
+            or existing.amount_cents != amount_cents
+            or existing.currency != currency
+        ):
+            raise ApiError(409, "idempotency_key_conflict", "This refund key is already bound to another operation")
         if existing.status == "refunded":
             return existing
         refund = existing

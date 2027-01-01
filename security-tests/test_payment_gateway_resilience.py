@@ -98,6 +98,25 @@ async def test_malformed_gateway_body_is_a_502_never_a_capture() -> None:
     assert excinfo.value.code == "payment_gateway_error"
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"status": "captured"},
+        {"status": "captured", "charge_id": ""},
+        {"status": "captured", "provider_ref": "   "},
+    ],
+)
+@pytest.mark.asyncio
+async def test_capture_requires_nonempty_provider_reference(body: dict[str, str]) -> None:
+    provider = _provider(_ScriptedTransport([httpx.Response(200, json=body)]))
+    with pytest.raises(ApiError) as excinfo:
+        await provider.capture(
+            order_id=uuid.uuid4(), amount_cents=500, currency="EGP", idempotency_key="order-no-ref"
+        )
+    assert excinfo.value.status_code == 502
+    assert excinfo.value.code == "payment_gateway_error"
+
+
 @pytest.mark.asyncio
 async def test_exhausted_retries_surface_as_503_unavailable() -> None:
     transport = _ScriptedTransport(

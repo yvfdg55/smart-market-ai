@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
-from testsupport import API, csrf, register_and_login
+from testsupport import API, csrf, register_and_login, set_role
 
 
 def _png_bytes() -> bytes:
@@ -84,6 +84,13 @@ def test_other_users_cannot_download_someone_elses_media(client, app) -> None:
     register_and_login(stranger, "up4@example.com")
     response = stranger.get(f"{API}/media/{media_id}")
     assert response.status_code == 404
+
+    admin = TestClient(app)
+    register_and_login(admin, "media-admin-no-mfa@example.com")
+    set_role("media-admin-no-mfa@example.com", "ADMIN")
+    forbidden = admin.get(f"{API}/media/{media_id}")
+    assert forbidden.status_code == 403
+    assert forbidden.json()["error"]["code"] == "mfa_required"
 
 
 def test_published_product_image_is_public_and_draft_is_not(app) -> None:

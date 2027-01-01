@@ -191,6 +191,8 @@ class HttpPaymentProvider:
         decline_code = body.get("decline_code")
         if response.status_code >= 400 or status not in {CAPTURED, FAILED, REQUIRES_ACTION}:
             return PaymentResult(status=FAILED, provider_ref=provider_ref, decline_code=str(decline_code or "declined"))
+        if status == CAPTURED and not provider_ref.strip():
+            raise ApiError(502, "payment_gateway_error", "The payment gateway returned no charge reference")
         return PaymentResult(
             status=status,
             provider_ref=provider_ref,

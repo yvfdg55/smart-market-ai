@@ -18,6 +18,7 @@ from datetime import timedelta
 
 import pytest
 from app.core.config import get_settings
+from app.core.errors import ApiError
 from app.core.timeutil import utcnow
 from app.modules.orders import service as orders_service
 from app.modules.orders.payments import PaymentResult, RefundResult
@@ -117,12 +118,15 @@ class _FakeProvider:
         self.capture_keys: dict[str, PaymentResult] = {}
         self.refund_keys: dict[str, RefundResult] = {}
         self.capture_calls = 0
+        self.capture_attempt_keys: list[str] = []
         self.refund_calls = 0
         self.fail_captures = 0
         self.fail_refunds = 0
+        self.timeout_after_capture = False
 
     async def capture(self, *, order_id, amount_cents, currency, idempotency_key):
         self.capture_calls += 1
+        self.capture_attempt_keys.append(idempotency_key)
         if idempotency_key in self.capture_keys:
             return self.capture_keys[idempotency_key]
         if self.fail_captures > 0:
@@ -130,6 +134,9 @@ class _FakeProvider:
             return PaymentResult(status="failed", provider_ref="", decline_code="insufficient_funds")
         result = PaymentResult(status="captured", provider_ref=f"ch_{uuid.uuid4().hex[:16]}")
         self.capture_keys[idempotency_key] = result
+        if self.timeout_after_capture:
+            self.timeout_after_capture = False
+            raise ApiError(503, "payment_unavailable", "Simulated lost response after capture")
         return result
 
     async def refund(self, *, payment_ref, amount_cents, currency, idempotency_key):
@@ -177,6 +184,56 @@ def test_double_pay_with_same_idempotency_key_captures_once(app, fake_provider) 
         assert payments == 1
     finally:
         connection.close()
+
+
+def test_payment_key_cannot_be_reused_for_another_order(app, fake_provider) -> None:
+    order_a, _seller, _st, customer, ctoken, product = world(app)
+    key = "pay-key-cross-order-0001"
+    assert _pay(customer, ctoken, order_a["id"], key).status_code == 200
+
+    assert customer.post(
+        f"{API}/cart/items", json={"product_id": product["id"], "quantity": 1}, headers=csrf(ctoken)
+    ).status_code == 201
+    order_b = customer.post(f"{API}/orders/checkout", json={"shipping": SHIPPING}, headers=csrf(ctoken)).json()
+
+    conflict = _pay(customer, ctoken, order_b["id"], key)
+    assert conflict.status_code == 409, conflict.text
+    assert conflict.json()["error"]["code"] == "idempotency_key_conflict"
+    assert fake_provider.capture_calls == 1
+
+    connection = _db()
+    try:
+        assert connection.execute(
+            "SELECT status FROM orders WHERE id = ?", (uuid.UUID(order_b["id"]).hex,)
+        ).fetchone()[0] == "pending_payment"
+        assert connection.execute(
+            "SELECT COUNT(*) FROM payments WHERE order_id = ?", (uuid.UUID(order_b["id"]).hex,)
+        ).fetchone()[0] == 0
+        assert connection.execute(
+            "SELECT COUNT(*) FROM ledger_entries WHERE order_id = ? AND entry_type = 'sale'",
+            (uuid.UUID(order_b["id"]).hex,),
+        ).fetchone()[0] == 0
+    finally:
+        connection.close()
+
+    assert _pay(customer, ctoken, order_b["id"], "pay-key-order-b-0001").status_code == 200
+    paid_reuse = _pay(customer, ctoken, order_b["id"], key)
+    assert paid_reuse.status_code == 409, paid_reuse.text
+    assert paid_reuse.json()["error"]["code"] == "idempotency_key_conflict"
+    assert fake_provider.capture_calls == 2
+
+
+def test_ambiguous_capture_retry_uses_same_provider_key(app, fake_provider) -> None:
+    order, _seller, _st, customer, ctoken, _product = world(app)
+    fake_provider.timeout_after_capture = True
+
+    first = _pay(customer, ctoken, order["id"], "client-key-before-timeout")
+    assert first.status_code == 503, first.text
+    retry = _pay(customer, ctoken, order["id"], "different-client-key-after-timeout")
+    assert retry.status_code == 200, retry.text
+    assert fake_provider.capture_calls == 2
+    assert len(fake_provider.capture_keys) == 1
+    assert fake_provider.capture_attempt_keys[0] == fake_provider.capture_attempt_keys[1]
 
 
 def test_concurrent_pay_attempts_capture_once(app, fake_provider) -> None:
@@ -352,6 +409,14 @@ def test_failed_provider_refund_moves_no_money_and_can_retry(app, fake_provider)
             (order_hex,),
         ).fetchone()[0]
         assert ledger_refunds == 0
+        failed_refunds = connection.execute(
+            "SELECT status, attempts FROM refunds WHERE order_id = ?", (order_hex,)
+        ).fetchall()
+        assert failed_refunds == [("failed", 1)]
+        return_status = connection.execute(
+            "SELECT status FROM return_requests WHERE order_id = ?", (order_hex,)
+        ).fetchone()[0]
+        assert return_status == "refund_failed"
     finally:
         connection.close()
 
@@ -406,6 +471,15 @@ def test_manual_partial_refund_is_idempotent_and_capped(app, fake_provider) -> N
     assert replay.json()["id"] == first.json()["id"]
     assert fake_provider.refund_calls == 1
 
+    mismatched_replay = admin.post(
+        f"{API}/admin/orders/{order['id']}/refund",
+        json={**payload, "amount_cents": 2500},
+        headers=csrf(atoken),
+    )
+    assert mismatched_replay.status_code == 409, mismatched_replay.text
+    assert mismatched_replay.json()["error"]["code"] == "idempotency_key_conflict"
+    assert fake_provider.refund_calls == 1
+
     too_much = admin.post(
         f"{API}/admin/orders/{order['id']}/refund",
         json={"amount_cents": 999999, "idempotency_key": "manual-refund-0002", "reason": "Oops"},
@@ -413,6 +487,49 @@ def test_manual_partial_refund_is_idempotent_and_capped(app, fake_provider) -> N
     )
     assert too_much.status_code == 409, too_much.text
     assert too_much.json()["error"]["code"] == "refund_exceeds_payment"
+
+
+def test_full_manual_refund_never_reverses_more_than_original_commission(app, fake_provider) -> None:
+    order, _seller, _st, _customer, _ctoken, _product = world(app)
+    assert _pay(_customer, _ctoken, order["id"]).status_code == 200
+
+    admin = TestClient(app)
+    from testsupport import register_and_login
+
+    _, atoken = register_and_login(admin, "full-refund-admin@example.com")
+    set_role("full-refund-admin@example.com", "ADMIN")
+    connection = _db()
+    try:
+        connection.execute("UPDATE users SET mfa_enabled = 1 WHERE email = ?", ("full-refund-admin@example.com",))
+        connection.commit()
+        commission = connection.execute(
+            "SELECT commission_cents FROM suborders WHERE order_id = ?", (uuid.UUID(order["id"]).hex,)
+        ).fetchone()[0]
+    finally:
+        connection.close()
+
+    refunded = admin.post(
+        f"{API}/admin/orders/{order['id']}/refund",
+        json={"amount_cents": order["total_cents"], "idempotency_key": "full-refund-with-shipping-1", "reason": "Full order refund"},
+        headers=csrf(atoken),
+    )
+    assert refunded.status_code == 200, refunded.text
+    connection = _db()
+    try:
+        reversal = connection.execute(
+            "SELECT COALESCE(SUM(amount_cents), 0) FROM ledger_entries "
+            "WHERE order_id = ? AND entry_type = 'commission_reversal'",
+            (uuid.UUID(order["id"]).hex,),
+        ).fetchone()[0]
+        sale_commission = connection.execute(
+            "SELECT COALESCE(SUM(-amount_cents), 0) FROM ledger_entries "
+            "WHERE order_id = ? AND entry_type = 'commission'",
+            (uuid.UUID(order["id"]).hex,),
+        ).fetchone()[0]
+        assert reversal <= commission
+        assert reversal == sale_commission == commission
+    finally:
+        connection.close()
 
 
 # --- Expiry -------------------------------------------------------------------

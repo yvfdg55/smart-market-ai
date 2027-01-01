@@ -278,6 +278,17 @@ async def pay_order(session: AsyncSession, order: Order, *, idempotency_key: str
         raise ApiError(404, "not_found", "Order not found")
     order = locked
 
+    key = idempotency_key.strip() if idempotency_key else payment_idempotency_key(order.id)
+    existing = (
+        await session.execute(select(Payment).where(Payment.idempotency_key == key))
+    ).scalar_one_or_none()
+    if existing is not None and (
+        existing.order_id != order.id
+        or existing.amount_cents != order.total_cents
+        or existing.currency != order.currency
+    ):
+        raise ApiError(409, "idempotency_key_conflict", "This payment key is already bound to another operation")
+
     if order.status == PAID or await _already_captured(session, order.id) is not None:
         return order
     if order.status != "pending_payment":
@@ -292,10 +303,7 @@ async def pay_order(session: AsyncSession, order: Order, *, idempotency_key: str
         await session.flush()
         raise ApiError(409, "payment_expired", "This order expired before payment and was cancelled")
 
-    key = idempotency_key.strip() if idempotency_key else payment_idempotency_key(order.id)
-    existing = (
-        await session.execute(select(Payment).where(Payment.idempotency_key == key))
-    ).scalar_one_or_none()
+    provider_key = payment_idempotency_key(order.id)
     provider = get_provider()
     now = utcnow()
     if existing is not None and existing.status == CAPTURED:
@@ -303,7 +311,10 @@ async def pay_order(session: AsyncSession, order: Order, *, idempotency_key: str
         payment_row = existing
     else:
         result = await provider.capture(
-            order_id=order.id, amount_cents=order.total_cents, currency=order.currency, idempotency_key=key
+            order_id=order.id,
+            amount_cents=order.total_cents,
+            currency=order.currency,
+            idempotency_key=provider_key,
         )
         if existing is None:
             payment_row = Payment(
@@ -674,6 +685,9 @@ async def decide_return(
         request.decided_at = utcnow()
         request.decided_by = decided_by
         await session.flush()
+        # This definitive provider outcome must survive the error response;
+        # otherwise request-scoped rollback erases the retry/audit state.
+        await session.commit()
         raise ApiError(502, "refund_failed", "The provider could not complete the refund; no money was moved")
 
     already_posted = (
@@ -792,6 +806,12 @@ async def refund_order_amount(
     existing = (
         await session.execute(select(Refund).where(Refund.idempotency_key == idempotency_key))
     ).scalar_one_or_none()
+    if existing is not None and (
+        existing.order_id != order.id
+        or existing.amount_cents != amount_cents
+        or existing.currency != order.currency
+    ):
+        raise ApiError(409, "idempotency_key_conflict", "This refund key is already bound to another operation")
     if existing is not None and existing.status == "refunded":
         return existing
     payment = await captured_payment_for_order(session, order.id)
@@ -804,6 +824,9 @@ async def refund_order_amount(
         idempotency_key=idempotency_key,
     )
     if refund.status != "refunded":
+        # Preserve the provider's definitive failed attempt while keeping all
+        # ledger effects absent; middleware rolls back failed HTTP responses.
+        await session.commit()
         raise ApiError(502, "refund_failed", "The provider could not complete the refund; no money was moved")
     posted = (
         await session.execute(
@@ -823,7 +846,21 @@ async def refund_order_amount(
             if remaining <= 0:
                 break
             share = min(remaining, suborder.total_cents)
-            commission_reversal = (share * suborder.commission_rate_bps + 5000) // 10000
+            already_reversed = int(
+                (
+                    await session.execute(
+                        select(func.coalesce(func.sum(LedgerEntry.amount_cents), 0)).where(
+                            LedgerEntry.suborder_id == suborder.id,
+                            LedgerEntry.entry_type == "commission_reversal",
+                        )
+                    )
+                ).scalar_one()
+                or 0
+            )
+            commission_remaining = max(0, suborder.commission_cents - already_reversed)
+            commission_reversal = min(
+                commission_remaining, (share * suborder.commission_rate_bps + 5000) // 10000
+            )
             session.add(
                 LedgerEntry(
                     store_id=suborder.store_id,
