@@ -13,6 +13,7 @@ from collections import deque
 
 from starlette.requests import Request
 
+from app.core.client_ip import client_ip as _peer_ip
 from app.core.config import get_settings
 
 _FALLBACK_BUCKETS: dict[str, deque[float]] = {}
@@ -20,8 +21,7 @@ _FALLBACK_BUCKETS: dict[str, deque[float]] = {}
 
 def client_key(request: Request, extra: str = "") -> str:
     """Stable, non-reversible key for the caller (IP + optional part)."""
-    forwarded = request.headers.get("x-real-ip")
-    host = forwarded or (request.client.host if request.client else "unknown")
+    host = _peer_ip(request) or "unknown"
     digest = hashlib.sha256(f"{host}|{extra}".encode()).hexdigest()[:32]
     return digest
 

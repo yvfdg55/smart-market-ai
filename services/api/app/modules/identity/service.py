@@ -20,12 +20,9 @@ from app.modules.identity.rbac import Role
 
 
 def client_ip(request: Request | None) -> str | None:
-    if request is None:
-        return None
-    forwarded = request.headers.get("x-real-ip")
-    if forwarded:
-        return forwarded[:64]
-    return request.client.host if request.client else None
+    from app.core.client_ip import client_ip as _resolved_client_ip
+
+    return _resolved_client_ip(request)
 
 
 def user_agent(request: Request | None) -> str | None:

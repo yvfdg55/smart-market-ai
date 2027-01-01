@@ -67,6 +67,21 @@ class Settings(BaseSettings):
     commission_rate_bps: int = 500  # 5.00% platform commission
     flat_shipping_cents: int = 3000  # 30.00 EGP per store shipment
     payment_provider: str = "local_simulator"
+    # Real HTTPS gateway (required in production; see payments.HttpPaymentProvider).
+    payment_gateway_base_url: str | None = None
+    payment_gateway_api_key: str | None = None
+    payment_gateway_timeout_seconds: float = 10.0
+    payment_max_attempts: int = 3
+    payment_retry_backoff_seconds: float = 0.25
+    # Unpaid orders keep their stock reservation for this long, then expire.
+    payment_reservation_ttl_minutes: int = 30
+    # Previous field-encryption keys (comma-separated hex), oldest last.
+    # Decryption tries them after the active key so rotation never strands
+    # data: encrypt with the active key, rotate by moving it here.
+    field_encryption_previous_keys: str | None = None
+    # Only these proxies may set X-Real-IP / X-Forwarded-For. Empty = trust
+    # nothing (the direct peer address is used).
+    trusted_proxy_hosts: list[str] = Field(default_factory=list)
 
     # --- Uploads ----------------------------------------------------------
     media_root: Path = Path("/var/lib/smart-market/media")
@@ -98,7 +113,39 @@ class Settings(BaseSettings):
             raise ValueError("SMA_SECRET_KEY must be a private value of at least 32 characters in production")
         if self.is_production and not re.fullmatch(r"[0-9a-fA-F]{64}", self.field_encryption_key or ""):
             raise ValueError("SMA_FIELD_ENCRYPTION_KEY must be 64 hexadecimal characters in production")
+        if self.is_production:
+            if self.payment_provider == "local_simulator":
+                raise ValueError("SMA_PAYMENT_PROVIDER must name a real gateway in production (not local_simulator)")
+            if self.payment_provider != "http_gateway":
+                raise ValueError("SMA_PAYMENT_PROVIDER must be http_gateway in production")
+            base_url = (self.payment_gateway_base_url or "").strip()
+            if not base_url.startswith("https://"):
+                raise ValueError("SMA_PAYMENT_GATEWAY_BASE_URL must be an https URL in production")
+            if not (self.payment_gateway_api_key or "").strip():
+                raise ValueError("SMA_PAYMENT_GATEWAY_API_KEY is required in production")
+            if self.field_encryption_previous_keys:
+                for previous in self.field_encryption_previous_keys.split(","):
+                    if previous.strip() and not re.fullmatch(r"[0-9a-fA-F]{64}", previous.strip()):
+                        raise ValueError(
+                            "SMA_FIELD_ENCRYPTION_PREVIOUS_KEYS must be comma-separated 64-char hex keys"
+                        )
         return self
+
+    @property
+    def field_encryption_keys(self) -> list[bytes]:
+        """Active key first, then previous keys for decryption during rotation."""
+        from app.core.field_encryption import FieldEncryptionError, _key_bytes
+
+        keys = [_key_bytes(self.field_encryption_key)]
+        if self.field_encryption_previous_keys:
+            for raw in self.field_encryption_previous_keys.split(","):
+                raw = raw.strip()
+                if raw:
+                    try:
+                        keys.append(_key_bytes(raw))
+                    except FieldEncryptionError as exc:
+                        raise ValueError(str(exc)) from exc
+        return keys
 
     @property
     def is_production(self) -> bool:

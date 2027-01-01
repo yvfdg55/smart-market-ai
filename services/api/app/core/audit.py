@@ -12,12 +12,9 @@ from app.modules.audit.models import AuditEvent
 
 
 def _client_ip(request: Request | None) -> str | None:
-    if request is None:
-        return None
-    forwarded = request.headers.get("x-real-ip")
-    if forwarded:
-        return forwarded[:64]
-    return request.client.host if request.client else None
+    from app.core.client_ip import client_ip
+
+    return client_ip(request)
 
 
 async def record_audit(

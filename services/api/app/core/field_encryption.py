@@ -54,19 +54,56 @@ def encrypt_field(value: str | None, key: str | bytes | None = None) -> str | No
     return _PREFIX + token
 
 
+def _decrypt_with_key(value: str, raw_key: bytes) -> str:
+    payload = base64.b64decode(value[len(_PREFIX):].encode("ascii"), altchars=b"-_", validate=True)
+    if len(payload) <= _NONCE_BYTES:
+        raise ValueError("ciphertext is too short")
+    nonce, ciphertext = payload[:_NONCE_BYTES], payload[_NONCE_BYTES:]
+    return AESGCM(raw_key).decrypt(nonce, ciphertext, _AAD).decode("utf-8")
+
+
 def decrypt_field(value: str | None, key: str | bytes | None = None) -> str | None:
-    """Decrypt a versioned value; return pre-migration plaintext unchanged for rollback compatibility."""
+    """Decrypt a versioned value; return pre-migration plaintext unchanged for rollback compatibility.
+
+    When no explicit key is given, every configured key is tried (active
+    first, then previous rotation keys) so values encrypted before a key
+    rotation stay readable. ``encrypt_field`` always uses the active key,
+    so rotated rows are re-encrypted on their next write.
+    """
     if value is None or not value.startswith(_PREFIX):
         return value
-    raw_key = _key_bytes(key)
+    if key is not None:
+        keys = [_key_bytes(key)]
+    else:
+        from app.core.config import get_settings
+
+        keys = get_settings().field_encryption_keys
+    last_exc: Exception | None = None
+    for raw_key in keys:
+        try:
+            return _decrypt_with_key(value, raw_key)
+        except (InvalidTag, UnicodeDecodeError, ValueError) as exc:
+            last_exc = exc
+            continue
+    raise FieldEncryptionError(
+        "Encrypted field could not be authenticated or decoded"
+    ) from last_exc
+
+
+def needs_reencryption(value: str | None) -> bool:
+    """True when a stored value is plaintext or was encrypted with an old key."""
+    if value is None:
+        return False
+    if not value.startswith(_PREFIX):
+        return True
+    from app.core.config import get_settings
+
+    active = get_settings().field_encryption_keys[0]
     try:
-        payload = base64.b64decode(value[len(_PREFIX):].encode("ascii"), altchars=b"-_", validate=True)
-        if len(payload) <= _NONCE_BYTES:
-            raise ValueError("ciphertext is too short")
-        nonce, ciphertext = payload[:_NONCE_BYTES], payload[_NONCE_BYTES:]
-        return AESGCM(raw_key).decrypt(nonce, ciphertext, _AAD).decode("utf-8")
-    except (InvalidTag, UnicodeDecodeError, ValueError) as exc:
-        raise FieldEncryptionError("Encrypted field could not be authenticated or decoded") from exc
+        _decrypt_with_key(value, active)
+        return False
+    except (InvalidTag, UnicodeDecodeError, ValueError):
+        return True
 
 
 class EncryptedString(TypeDecorator[str]):
