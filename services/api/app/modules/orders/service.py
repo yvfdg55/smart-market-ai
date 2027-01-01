@@ -271,9 +271,9 @@ async def pay_order(session: AsyncSession, order: Order, *, idempotency_key: str
     capture) or is refused. The provider always sees the same stable
     idempotency key, so a retry after a lost response cannot double-charge.
     """
-    locked = (
-        await session.execute(select(Order).where(Order.id == order.id).with_for_update())
-    ).scalar_one_or_none()
+    # populate_existing: a concurrent loser must re-read the winner's
+    # committed status after acquiring the row lock, not its stale copy.
+    locked = await session.get(Order, order.id, populate_existing=True, with_for_update=True)
     if locked is None:
         raise ApiError(404, "not_found", "Order not found")
     order = locked
@@ -430,9 +430,9 @@ async def pay_order(session: AsyncSession, order: Order, *, idempotency_key: str
 
 async def cancel_order(session: AsyncSession, order: Order, *, reason: str = "cancelled_by_customer") -> Order:
     """Cancel an unpaid order and release its stock holds exactly once."""
-    locked = (
-        await session.execute(select(Order).where(Order.id == order.id).with_for_update())
-    ).scalar_one_or_none()
+    locked = await session.get(
+        Order, order.id, populate_existing=True, with_for_update=True
+    )
     if locked is None:
         raise ApiError(404, "not_found", "Order not found")
     order = locked
@@ -552,9 +552,9 @@ async def request_return(
     order = await session.get(Order, suborder.order_id) if suborder is not None else None
     if suborder is None or order is None or order.customer_id != customer_id:
         raise ApiError(404, "not_found", "Order item not found")
-    locked = (
-        await session.execute(select(Order).where(Order.id == order.id).with_for_update())
-    ).scalar_one_or_none()
+    locked = await session.get(
+        Order, order.id, populate_existing=True, with_for_update=True
+    )
     if locked is None:
         raise ApiError(404, "not_found", "Order item not found")
     order = locked
@@ -786,9 +786,7 @@ async def refund_order_amount(
     """
     if amount_cents <= 0:
         raise ApiError(422, "invalid_amount", "Refund amount must be positive")
-    order = (
-        await session.execute(select(Order).where(Order.id == order_id).with_for_update())
-    ).scalar_one_or_none()
+    order = await session.get(Order, order_id, populate_existing=True, with_for_update=True)
     if order is None:
         raise ApiError(404, "not_found", "Order not found")
     existing = (
