@@ -57,7 +57,9 @@ async def checkout(
 ) -> Order:
     """Turn the customer's cart into one order split into per-store suborders."""
     settings = get_settings()
-    cart_row = await session.execute(select(Cart).where(Cart.customer_id == customer_id))
+    # Serialize checkout attempts for this cart; a second transaction must see
+    # the first transaction's cart-item deletion before it can create an order.
+    cart_row = await session.execute(select(Cart).where(Cart.customer_id == customer_id).with_for_update())
     cart = cart_row.scalar_one_or_none()
     if cart is None:
         raise ApiError(409, "empty_cart", "Your cart is empty")
