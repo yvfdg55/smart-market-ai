@@ -7,11 +7,9 @@ import { authedFetch } from "@/lib/session";
 
 export async function payOrderAction(formData: FormData): Promise<void> {
   const orderId = String(formData.get("order_id") ?? "");
-  const idempotencyKey = String(formData.get("idempotency_key") ?? "");
   try {
     await authedFetch(`/api/v1/orders/${orderId}/pay`, {
       method: "POST",
-      headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
     });
   } catch {
     redirect(`/customer/orders/${orderId}?error=1`);

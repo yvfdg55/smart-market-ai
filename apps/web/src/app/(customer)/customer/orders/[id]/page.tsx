@@ -69,7 +69,6 @@ export default async function OrderDetailPage({
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <form action={payOrderAction} className="flex items-center gap-2">
               <input type="hidden" name="order_id" value={order.id} />
-              <input type="hidden" name="idempotency_key" value={crypto.randomUUID()} />
               <Button type="submit">{t(locale, "orders.pay")}</Button>
             </form>
             <form action={cancelOrderAction}>

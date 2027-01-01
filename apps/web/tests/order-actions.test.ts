@@ -23,24 +23,10 @@ describe("order actions", () => {
     authedFetch.mockClear();
   });
 
-  it("forwards the Idempotency-Key when paying an order", async () => {
-    await payOrderAction(
-      form({ order_id: "order-1", idempotency_key: "cc0a34e7-77b0-4e5e-88c3-318badce528e" }),
-    );
+  it("uses the server-owned stable payment idempotency key", async () => {
+    await payOrderAction(form({ order_id: "order-1", idempotency_key: "ephemeral-client-key" }));
 
-    expect(authedFetch).toHaveBeenCalledWith("/api/v1/orders/order-1/pay", {
-      method: "POST",
-      headers: { "Idempotency-Key": "cc0a34e7-77b0-4e5e-88c3-318badce528e" },
-    });
-  });
-
-  it("omits the Idempotency-Key header when no key was supplied", async () => {
-    await payOrderAction(form({ order_id: "order-1" }));
-
-    expect(authedFetch).toHaveBeenCalledWith("/api/v1/orders/order-1/pay", {
-      method: "POST",
-      headers: undefined,
-    });
+    expect(authedFetch).toHaveBeenCalledWith("/api/v1/orders/order-1/pay", { method: "POST" });
   });
 
   it("posts to the cancel endpoint", async () => {
