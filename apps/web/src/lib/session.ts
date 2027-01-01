@@ -45,7 +45,11 @@ export async function requireCapability(capability: string): Promise<Session> {
 /** Auth-aware fetch that carries the session cookie and CSRF token. */
 export async function authedFetch<T>(
   path: string,
-  options: { method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown } = {},
+  options: {
+    method?: "GET" | "POST" | "PATCH" | "DELETE";
+    body?: unknown;
+    headers?: Record<string, string>;
+  } = {},
 ): Promise<T> {
   const session = await getSession();
   if (!session) throw new ApiError(401, "unauthenticated", "Not signed in");

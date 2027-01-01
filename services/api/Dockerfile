@@ -12,6 +12,7 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
 RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin appuser
+RUN install -d -o 10001 -g 10001 /var/lib/smart-market/mail /var/lib/smart-market/media
 
 COPY alembic.ini ./
 COPY alembic ./alembic

@@ -25,6 +25,7 @@ from app.modules.identity.schemas import (
     LoginResponse,
     MeResponse,
     MfaActivateRequest,
+    MfaEnrollRequest,
     MfaEnrollResponse,
     MfaLoginRequest,
     PasswordChangedResponse,
@@ -356,24 +357,48 @@ async def change_password(
 
 
 @router.post("/mfa/enroll", response_model=MfaEnrollResponse)
-async def mfa_enroll(auth: AuthDep, session: DB) -> MfaEnrollResponse:
+async def mfa_enroll(
+    request: Request,
+    auth: AuthDep,
+    session: DB,
+    payload: MfaEnrollRequest | None = None,
+) -> MfaEnrollResponse:
+    if auth.user.mfa_enabled and (
+        payload is None or not service.verify_totp(auth.user.mfa_secret, payload.current_code or "")
+    ):
+        raise ApiError(403, "mfa_verification_required", "The current verification code is required to rotate MFA")
+
     secret = service.new_totp_secret()
-    auth.user.mfa_secret = secret
-    auth.user.mfa_enabled = False
+    auth.user.mfa_pending_secret = secret
     await session.flush()
+    await record_audit(
+        session,
+        action="auth.mfa_enrollment_started",
+        actor_id=auth.user.id,
+        actor_role=auth.user.role,
+        request=request,
+    )
     return MfaEnrollResponse(secret=secret, otpauth_uri=service.totp_uri(secret, auth.user.email))
 
 
 @router.post("/mfa/activate", response_model=StatusResponse)
-async def mfa_activate(payload: MfaActivateRequest, auth: AuthDep, session: DB) -> StatusResponse:
-    if not service.verify_totp(auth.user.mfa_secret, payload.code):
+async def mfa_activate(
+    payload: MfaActivateRequest,
+    request: Request,
+    auth: AuthDep,
+    session: DB,
+) -> StatusResponse:
+    if not service.verify_totp(auth.user.mfa_pending_secret, payload.code):
         raise ApiError(422, "invalid_code", "The verification code is not valid")
+    was_enabled = auth.user.mfa_enabled
+    auth.user.mfa_secret = auth.user.mfa_pending_secret
+    auth.user.mfa_pending_secret = None
     auth.user.mfa_enabled = True
     await record_audit(
         session,
-        action="auth.mfa_enabled",
+        action="auth.mfa_rotated" if was_enabled else "auth.mfa_enabled",
         actor_id=auth.user.id,
         actor_role=auth.user.role,
-        request=None,
+        request=request,
     )
     return StatusResponse()

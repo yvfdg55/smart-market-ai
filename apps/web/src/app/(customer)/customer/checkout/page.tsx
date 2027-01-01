@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import { checkoutAction } from "@/app/cart-actions";
 import { Button, Card, ErrorBanner, Field, PageTitle } from "@/components/common/ui";
 import { formatMoney } from "@/lib/format";
@@ -8,11 +10,15 @@ import type { Cart } from "@/lib/types";
 
 interface SearchParams {
   error?: string;
+  key?: string;
 }
 
 export default async function CheckoutPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const locale = await getLocale();
   const query = await searchParams;
+  const idempotencyKey = query.key && /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(query.key)
+    ? query.key
+    : randomUUID();
   await requireSession();
   const cart = await authedFetch<Cart>("/api/v1/cart");
 
@@ -26,6 +32,7 @@ export default async function CheckoutPage({ searchParams }: { searchParams: Pro
           {t(locale, "cart.subtotal")}: {formatMoney(cart.subtotal_cents, cart.currency, locale)}
         </p>
         <form action={checkoutAction} className="flex flex-col gap-3">
+          <input type="hidden" name="idempotency_key" value={idempotencyKey} />
           <h2 className="font-semibold">{t(locale, "checkout.shipping")}</h2>
           <Field label={t(locale, "checkout.name")} name="name" autoComplete="name" required />
           <Field label={t(locale, "checkout.phone")} name="phone" autoComplete="tel" required />

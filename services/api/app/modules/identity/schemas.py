@@ -51,6 +51,10 @@ class MfaActivateRequest(BaseModel):
     code: str = Field(min_length=6, max_length=10)
 
 
+class MfaEnrollRequest(BaseModel):
+    current_code: str | None = Field(default=None, min_length=6, max_length=10)
+
+
 class ProfileUpdate(BaseModel):
     full_name: str | None = Field(default=None, min_length=2, max_length=200)
     phone: str | None = Field(default=None, max_length=32)

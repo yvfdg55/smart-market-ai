@@ -44,5 +44,7 @@ class LocalSimulatorProvider:
 def get_provider() -> PaymentProvider:
     settings = get_settings()
     if settings.payment_provider == "local_simulator":
+        if settings.is_production:
+            raise ApiError(503, "payment_unavailable", "The local payment simulator is disabled in production")
         return LocalSimulatorProvider()
     raise ApiError(503, "payment_unavailable", "The configured payment provider is not available")

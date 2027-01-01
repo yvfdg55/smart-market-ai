@@ -22,10 +22,11 @@ export interface RequestOptions {
   body?: unknown;
   cookie?: string;
   csrf?: string;
+  headers?: Record<string, string>;
 }
 
 export async function apiFetch<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const headers: Record<string, string> = { Accept: "application/json" };
+  const headers: Record<string, string> = { Accept: "application/json", ...options.headers };
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
   if (options.cookie) headers["Cookie"] = options.cookie;
   if (options.csrf) headers["X-CSRF-Token"] = options.csrf;

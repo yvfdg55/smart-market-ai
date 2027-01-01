@@ -44,6 +44,10 @@ export async function removeCartItemAction(formData: FormData): Promise<void> {
 }
 
 export async function checkoutAction(formData: FormData): Promise<void> {
+  const idempotencyKey = String(formData.get("idempotency_key") ?? "");
+  if (!/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(idempotencyKey)) {
+    redirect("/customer/checkout?error=1");
+  }
   const shipping = {
     name: String(formData.get("name") ?? "").trim(),
     phone: String(formData.get("phone") ?? "").trim(),
@@ -57,10 +61,11 @@ export async function checkoutAction(formData: FormData): Promise<void> {
     const order = await authedFetch<{ id: string }>("/api/v1/orders/checkout", {
       method: "POST",
       body: { shipping },
+      headers: { "Idempotency-Key": idempotencyKey },
     });
     orderId = order.id;
   } catch {
-    redirect("/customer/checkout?error=1");
+    redirect(`/customer/checkout?error=1&key=${encodeURIComponent(idempotencyKey)}`);
   }
   redirect(`/customer/orders/${orderId}`);
 }

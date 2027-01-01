@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pyotp
 from fastapi.testclient import TestClient
 
 from testsupport import (
@@ -65,7 +66,10 @@ def test_password_change_rotates_session_and_revokes_others(app) -> None:
 
     changed = first.post(
         f"{API}/auth/password",
-        json={"current_password": DEFAULT_PASSWORD, "new_password": "N3wStr0ngPassw0rd!"},
+        json={
+            "current_password": DEFAULT_PASSWORD,
+            "new_password": "N3wStr0ngPassw0rd!",
+        },
         headers=csrf(first_token),
     )
     assert changed.status_code == 200, changed.text
@@ -79,7 +83,12 @@ def test_password_change_rotates_session_and_revokes_others(app) -> None:
 
     # Old password no longer works, the new one does.
     assert login(TestClient(app), "sess4@example.com").status_code == 401
-    assert login(TestClient(app), "sess4@example.com", password="N3wStr0ngPassw0rd!").status_code == 200
+    assert (
+        login(
+            TestClient(app), "sess4@example.com", password="N3wStr0ngPassw0rd!"
+        ).status_code
+        == 200
+    )
 
 
 def test_session_list_and_revoke_own_session(client) -> None:
@@ -136,3 +145,75 @@ def test_weak_password_is_rejected(client) -> None:
     response = register(client, "weak@example.com", password="short")
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "weak_password"
+
+
+def test_mfa_rotation_requires_current_factor_and_keeps_it_until_confirmation(
+    client,
+) -> None:
+    email = "mfa-rotation@example.com"
+    _, token = register_and_login(client, email)
+    enrollment = client.post(f"{API}/auth/mfa/enroll", headers=csrf(token))
+    assert enrollment.status_code == 200, enrollment.text
+    original_secret = enrollment.json()["secret"]
+    activated = client.post(
+        f"{API}/auth/mfa/activate",
+        json={"code": pyotp.TOTP(original_secret).now()},
+        headers=csrf(token),
+    )
+    assert activated.status_code == 200, activated.text
+
+    denied = client.post(f"{API}/auth/mfa/enroll", headers=csrf(token))
+    assert denied.status_code == 403
+    assert denied.json()["error"]["code"] == "mfa_verification_required"
+
+    rotation = client.post(
+        f"{API}/auth/mfa/enroll",
+        json={"current_code": pyotp.TOTP(original_secret).now()},
+        headers=csrf(token),
+    )
+    assert rotation.status_code == 200, rotation.text
+    replacement_secret = rotation.json()["secret"]
+    assert replacement_secret != original_secret
+
+    existing_factor_client = TestClient(client.app)
+    challenge = login(existing_factor_client, email)
+    assert challenge.status_code == 200 and challenge.json()["mfa_required"] is True
+    old_factor_login = existing_factor_client.post(
+        f"{API}/auth/login/mfa",
+        json={
+            "challenge": challenge.json()["challenge"],
+            "code": pyotp.TOTP(original_secret).now(),
+        },
+    )
+    assert old_factor_login.status_code == 200, old_factor_login.text
+
+    completed = client.post(
+        f"{API}/auth/mfa/activate",
+        json={"code": pyotp.TOTP(replacement_secret).now()},
+        headers=csrf(token),
+    )
+    assert completed.status_code == 200, completed.text
+
+    old_factor_client = TestClient(client.app)
+    old_challenge = login(old_factor_client, email)
+    assert old_challenge.status_code == 200
+    rejected_old_factor = old_factor_client.post(
+        f"{API}/auth/login/mfa",
+        json={
+            "challenge": old_challenge.json()["challenge"],
+            "code": pyotp.TOTP(original_secret).now(),
+        },
+    )
+    assert rejected_old_factor.status_code == 401
+
+    new_factor_client = TestClient(client.app)
+    new_challenge = login(new_factor_client, email)
+    assert new_challenge.status_code == 200
+    accepted_new_factor = new_factor_client.post(
+        f"{API}/auth/login/mfa",
+        json={
+            "challenge": new_challenge.json()["challenge"],
+            "code": pyotp.TOTP(replacement_secret).now(),
+        },
+    )
+    assert accepted_new_factor.status_code == 200, accepted_new_factor.text

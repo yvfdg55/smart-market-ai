@@ -12,7 +12,7 @@ import sqlalchemy as sa
 
 from alembic import op
 from app.core.config import get_settings
-from app.core.field_encryption import decrypt_field, encrypt_field
+from app.core.field_encryption import encrypt_field
 
 revision: str = "0014_encrypt_mfa_secrets"
 down_revision: str | None = "0013_review_moderation"
@@ -49,20 +49,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    key = _key()
-    bind = op.get_bind()
-    rows = bind.execute(sa.text("SELECT id, mfa_secret FROM users WHERE mfa_secret IS NOT NULL")).all()
-    for user_id, secret in rows:
-        plaintext = decrypt_field(secret, key)
-        bind.execute(
-            sa.text("UPDATE users SET mfa_secret = :secret WHERE id = :user_id"),
-            {"secret": plaintext, "user_id": user_id},
-        )
-    if bind.dialect.name == "postgresql":
-        op.alter_column(
-            "users",
-            "mfa_secret",
-            existing_type=sa.String(length=256),
-            type_=sa.String(length=64),
-            existing_nullable=True,
-        )
+    raise RuntimeError(
+        "Downgrade is disabled because it would expose MFA TOTP secrets as plaintext. "
+        "Deploy an application version that supports encrypted MFA secrets instead."
+    )
