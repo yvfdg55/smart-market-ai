@@ -25,7 +25,7 @@ class InventoryMovement(Base):
     __tablename__ = "inventory_movements"
     __table_args__ = (
         CheckConstraint(
-            "movement_type IN ('initial', 'adjustment', 'sale', 'return')",
+            "movement_type IN ('initial', 'adjustment', 'sale', 'return', 'reserve', 'release', 'expire')",
             name="ck_inventory_movements_type",
         ),
         CheckConstraint("quantity_delta <> 0", name="ck_inventory_movements_nonzero"),

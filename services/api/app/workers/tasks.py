@@ -71,3 +71,13 @@ def cleanup_expired_idempotency_keys(self) -> int:  # type: ignore[no-untyped-de
         return asyncio.run(_execute(jobs.cleanup_expired_idempotency_keys_job))
     except Exception as exc:  # noqa: BLE001
         _retry(self, exc, "cleanup_expired_idempotency_keys")
+
+
+@celery_app.task(
+    bind=True, name="smart_market.maintenance.expire_reservations", max_retries=2, acks_late=True
+)
+def expire_reservations(self) -> int:  # type: ignore[no-untyped-def]
+    try:
+        return asyncio.run(_execute(jobs.expire_reservations_job))
+    except Exception as exc:  # noqa: BLE001
+        _retry(self, exc, "expire_reservations")

@@ -1,20 +1,46 @@
-"""Marketplace business logic: checkout, payment, fulfilment and returns."""
+"""Marketplace business logic: checkout, payment, fulfilment and returns.
+
+Money and stock safety rules implemented here:
+
+- Checkout reserves stock atomically (conditional UPDATE) and records a
+  ``StockReservation`` hold per line with an expiry deadline.
+- Payment locks the order row, replays safely under a stable
+  provider-side idempotency key, and consumes reservations only after the
+  provider captures. A failed capture leaves the order payable until its
+  reservation deadline; an unavailable gateway (503) rolls everything
+  back so the client can simply retry.
+- Cancelling an unpaid order or letting its deadline pass releases every
+  hold exactly once (see ``inventory.service``).
+- Approving a return runs a real provider refund first (idempotent per
+  return), and only then posts the reversing ledger entries, restocks the
+  returned units, and marks the return refunded. A failed provider refund
+  leaves the return in ``refund_failed`` with no ledger or stock change,
+  so the seller can retry the decision safely.
+"""
 
 from __future__ import annotations
 
 import uuid
 from collections import defaultdict
+from datetime import timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.errors import ApiError
-from app.core.timeutil import utcnow
+from app.core.timeutil import ensure_utc, utcnow
 from app.modules.admin.models import PlatformSetting
 from app.modules.cart.models import Cart, CartItem
 from app.modules.catalog.models import Product, ProductVariant
-from app.modules.inventory.service import record_movement, record_status
+from app.modules.inventory.service import (
+    consume_order_reservations,
+    record_movement,
+    record_status,
+    release_order_reservations,
+    reserve_stock_line,
+)
 from app.modules.ledger.service import (
     PLATFORM_CASH,
     PLATFORM_COMMISSION,
@@ -23,12 +49,22 @@ from app.modules.ledger.service import (
     seller_payable_code,
 )
 from app.modules.notifications.service import notify
-from app.modules.orders.models import LedgerEntry, Order, OrderItem, Payment, ReturnRequest, Suborder
-from app.modules.orders.payments import get_provider
+from app.modules.orders.models import (
+    LedgerEntry,
+    Order,
+    OrderItem,
+    Payment,
+    Refund,
+    ReturnRequest,
+    Suborder,
+)
+from app.modules.orders.payments import CAPTURED, REQUIRES_ACTION, get_provider
+from app.modules.orders.refunds import captured_payment_for_order, execute_refund, refund_idempotency_key
 from app.modules.promotions.service import quote_coupon, redeem_coupon
 from app.modules.stores.models import Store
 
 PAID = "paid"
+ACTIVE_RETURN_STATUSES = ("requested", "approved", "refund_failed")
 
 
 async def _store_owner(session: AsyncSession, store_id: uuid.UUID) -> uuid.UUID | None:
@@ -41,6 +77,11 @@ async def _commission_rate_bps(session: AsyncSession) -> int:
     if row is not None:
         return row.commission_rate_bps
     return get_settings().commission_rate_bps
+
+
+def payment_idempotency_key(order_id: uuid.UUID) -> str:
+    """One logical capture per order: retries reuse the same provider key."""
+    return f"order:{order_id}:capture"
 
 
 async def checkout(
@@ -94,6 +135,8 @@ async def checkout(
     for line in lines:
         by_store[line[0].store_id].append(line)
 
+    now = utcnow()
+    expires_at = now + timedelta(minutes=settings.payment_reservation_ttl_minutes)
     order = Order(
         customer_id=customer_id,
         currency=currency,
@@ -110,6 +153,7 @@ async def checkout(
         total_cents=0,
         coupon_id=quote.coupon_id if quote is not None else None,
         coupon_code=quote.code if quote is not None else None,
+        payment_expires_at=expires_at,
     )
     session.add(order)
     await session.flush()
@@ -140,22 +184,6 @@ async def checkout(
         created_suborders.append(suborder)
 
         for product, variant, quantity, unit_price in store_lines:
-            if variant is not None:
-                stock_update = (
-                    update(ProductVariant)
-                    .where(ProductVariant.id == variant.id, ProductVariant.stock_quantity >= quantity)
-                    .values(stock_quantity=ProductVariant.stock_quantity - quantity)
-                )
-            else:
-                stock_update = (
-                    update(Product)
-                    .where(Product.id == product.id, Product.stock_quantity >= quantity)
-                    .values(stock_quantity=Product.stock_quantity - quantity)
-                )
-            result = await session.execute(stock_update)
-            if result.rowcount != 1:
-                raise ApiError(409, "insufficient_stock", "Not enough stock for one of the products")
-
             name_ar = product.name_ar
             name_en = product.name_en
             if variant is not None:
@@ -174,16 +202,15 @@ async def checkout(
             )
             session.add(order_item)
             await session.flush()
-            record_movement(
+            await reserve_stock_line(
                 session,
+                order_id=order.id,
+                order_item_id=order_item.id,
                 store_id=store_id,
                 product_id=product.id,
                 variant_id=variant.id if variant is not None else None,
-                order_id=order.id,
-                order_item_id=order_item.id,
-                movement_type="sale",
-                quantity_delta=-quantity,
-                reason="order checkout",
+                quantity=quantity,
+                ttl_minutes=settings.payment_reservation_ttl_minutes,
             )
         owner_id = await _store_owner(session, store_id)
         if owner_id is not None:
@@ -228,31 +255,105 @@ async def checkout(
     return order
 
 
-async def pay_order(session: AsyncSession, order: Order) -> Order:
-    """Capture payment locally and record the seller ledger entries."""
+async def _already_captured(session: AsyncSession, order_id: uuid.UUID) -> Payment | None:
+    return (
+        await session.execute(
+            select(Payment).where(Payment.order_id == order_id, Payment.status == CAPTURED)
+        )
+    ).scalar_one_or_none()
+
+
+async def pay_order(session: AsyncSession, order: Order, *, idempotency_key: str | None = None) -> Order:
+    """Capture payment under a row lock and record the seller ledger entries.
+
+    Concurrent calls serialize on the order row: the loser re-reads the
+    status after the winner commits and either replays (same logical
+    capture) or is refused. The provider always sees the same stable
+    idempotency key, so a retry after a lost response cannot double-charge.
+    """
+    locked = (
+        await session.execute(select(Order).where(Order.id == order.id).with_for_update())
+    ).scalar_one_or_none()
+    if locked is None:
+        raise ApiError(404, "not_found", "Order not found")
+    order = locked
+
+    if order.status == PAID or await _already_captured(session, order.id) is not None:
+        return order
     if order.status != "pending_payment":
         raise ApiError(409, "invalid_state", "This order cannot be paid in its current state")
-
-    provider = get_provider()
-    result = await provider.capture(order_id=order.id, amount_cents=order.total_cents, currency=order.currency)
-    now = utcnow()
-    session.add(
-        Payment(
-            order_id=order.id,
-            provider=provider.name,
-            provider_ref=result.provider_ref,
-            amount_cents=order.total_cents,
-            currency=order.currency,
-            status=result.status,
-            captured_at=now if result.status == "captured" else None,
+    if order.payment_expires_at is not None and ensure_utc(order.payment_expires_at) <= utcnow():
+        await release_order_reservations(session, order.id, reason="expired")
+        order.status = "cancelled"
+        order.payment_expires_at = None
+        record_status(
+            session, order_id=order.id, from_status="pending_payment", to_status="cancelled", note="payment expired"
         )
-    )
-    if result.status != "captured":
+        await session.flush()
+        raise ApiError(409, "payment_expired", "This order expired before payment and was cancelled")
+
+    key = idempotency_key.strip() if idempotency_key else payment_idempotency_key(order.id)
+    existing = (
+        await session.execute(select(Payment).where(Payment.idempotency_key == key))
+    ).scalar_one_or_none()
+    provider = get_provider()
+    now = utcnow()
+    if existing is not None and existing.status == CAPTURED:
+        result_status = CAPTURED
+        payment_row = existing
+    else:
+        result = await provider.capture(
+            order_id=order.id, amount_cents=order.total_cents, currency=order.currency, idempotency_key=key
+        )
+        if existing is None:
+            payment_row = Payment(
+                order_id=order.id,
+                provider=provider.name,
+                provider_ref=result.provider_ref,
+                amount_cents=order.total_cents,
+                currency=order.currency,
+                status=result.status,
+                idempotency_key=key,
+                attempts=1,
+                decline_code=result.decline_code,
+                captured_at=now if result.status == CAPTURED else None,
+            )
+            try:
+                async with session.begin_nested():
+                    session.add(payment_row)
+                    await session.flush()
+            except IntegrityError:
+                # A concurrent request with the same key committed first
+                # (SQLite has no row locks, so the unique constraint is the
+                # arbiter). Replay its outcome instead of double-charging.
+                winner = (
+                    await session.execute(select(Payment).where(Payment.idempotency_key == key))
+                ).scalar_one_or_none()
+                if winner is not None and winner.status == CAPTURED:
+                    return order
+                raise ApiError(409, "payment_in_progress", "A payment for this order is already in progress") from None
+        else:
+            existing.attempts += 1
+            existing.provider = provider.name
+            existing.provider_ref = result.provider_ref or existing.provider_ref
+            existing.status = result.status
+            existing.decline_code = result.decline_code
+            if result.status == CAPTURED:
+                existing.captured_at = now
+            payment_row = existing
+            await session.flush()
+        result_status = result.status
+
+    if result_status == REQUIRES_ACTION:
+        raise ApiError(402, "payment_requires_action", "The payment needs additional customer action")
+    if result_status != CAPTURED:
         raise ApiError(402, "payment_failed", "The payment could not be completed")
 
     order.status = PAID
     order.paid_at = now
+    order.payment_expires_at = None
     record_status(session, order_id=order.id, from_status="pending_payment", to_status=PAID, note="payment captured")
+    await consume_order_reservations(session, order.id)
 
     suborders = list((await session.execute(select(Suborder).where(Suborder.order_id == order.id))).scalars())
     for suborder in suborders:
@@ -327,6 +428,38 @@ async def pay_order(session: AsyncSession, order: Order) -> Order:
     return order
 
 
+async def cancel_order(session: AsyncSession, order: Order, *, reason: str = "cancelled_by_customer") -> Order:
+    """Cancel an unpaid order and release its stock holds exactly once."""
+    locked = (
+        await session.execute(select(Order).where(Order.id == order.id).with_for_update())
+    ).scalar_one_or_none()
+    if locked is None:
+        raise ApiError(404, "not_found", "Order not found")
+    order = locked
+    if order.status != "pending_payment":
+        raise ApiError(409, "invalid_state", "Only an unpaid order can be cancelled")
+    await release_order_reservations(session, order.id, reason=reason)
+    suborders = list((await session.execute(select(Suborder).where(Suborder.order_id == order.id))).scalars())
+    for suborder in suborders:
+        if suborder.status == "pending_payment":
+            record_status(
+                session,
+                order_id=order.id,
+                suborder_id=suborder.id,
+                from_status=suborder.status,
+                to_status="cancelled",
+                note=reason,
+            )
+            suborder.status = "cancelled"
+    order.status = "cancelled"
+    order.payment_expires_at = None
+    record_status(
+        session, order_id=order.id, from_status="pending_payment", to_status="cancelled", note=reason
+    )
+    await session.flush()
+    return order
+
+
 async def ship_suborder(
     session: AsyncSession, suborder_id: uuid.UUID, store_id: uuid.UUID, tracking_code: str
 ) -> Suborder:
@@ -386,9 +519,32 @@ async def confirm_delivery(session: AsyncSession, suborder_id: uuid.UUID, custom
     return suborder
 
 
+async def _returned_quantity(session: AsyncSession, order_item_id: uuid.UUID) -> int:
+    total = (
+        await session.execute(
+            select(func.coalesce(func.sum(ReturnRequest.quantity), 0)).where(
+                ReturnRequest.order_item_id == order_item_id,
+                ReturnRequest.status.in_(["requested", "approved", "refunded", "refund_failed"]),
+            )
+        )
+    ).scalar_one()
+    return int(total or 0)
+
+
 async def request_return(
-    session: AsyncSession, order_item_id: uuid.UUID, customer_id: uuid.UUID, reason: str
+    session: AsyncSession,
+    order_item_id: uuid.UUID,
+    customer_id: uuid.UUID,
+    reason: str,
+    *,
+    quantity: int | None = None,
 ) -> ReturnRequest:
+    """Open a return for ``quantity`` units (default: the full line).
+
+    The row lock on the order plus the aggregate check prevent duplicate
+    or over-quantity returns under concurrency: units already covered by
+    an open or completed return cannot be returned again.
+    """
     item = await session.get(OrderItem, order_item_id)
     if item is None:
         raise ApiError(404, "not_found", "Order item not found")
@@ -396,17 +552,23 @@ async def request_return(
     order = await session.get(Order, suborder.order_id) if suborder is not None else None
     if suborder is None or order is None or order.customer_id != customer_id:
         raise ApiError(404, "not_found", "Order item not found")
-    if order.status not in (PAID, "shipped", "delivered", "partially_refunded"):
+    locked = (
+        await session.execute(select(Order).where(Order.id == order.id).with_for_update())
+    ).scalar_one_or_none()
+    if locked is None:
+        raise ApiError(404, "not_found", "Order item not found")
+    order = locked
+    if order.status not in (PAID, "shipped", "delivered", "partially_refunded", "partially_shipped"):
         raise ApiError(409, "invalid_state", "This order cannot be returned in its current state")
 
-    existing = await session.execute(
-        select(ReturnRequest).where(
-            ReturnRequest.order_item_id == order_item_id,
-            ReturnRequest.status.in_(["requested", "refunded"]),
-        )
-    )
-    if existing.scalar_one_or_none() is not None:
-        raise ApiError(409, "return_exists", "A return for this item already exists")
+    requested = item.quantity if quantity is None else quantity
+    if requested < 1:
+        raise ApiError(422, "invalid_quantity", "Return quantity must be positive")
+    already = await _returned_quantity(session, item.id)
+    if already >= item.quantity:
+        raise ApiError(409, "return_exists", "This item has already been returned")
+    if already + requested > item.quantity:
+        raise ApiError(409, "return_quantity_exceeded", "Return quantity exceeds the purchased quantity")
 
     request = ReturnRequest(
         order_item_id=order_item_id,
@@ -414,6 +576,8 @@ async def request_return(
         store_id=suborder.store_id,
         customer_id=customer_id,
         reason=reason[:1000],
+        quantity=requested,
+        refund_amount_cents=0,
         status="requested",
     )
     session.add(request)
@@ -432,15 +596,47 @@ async def request_return(
     return request
 
 
+def _refundable_amount(suborder: Suborder, item: OrderItem, quantity: int) -> tuple[int, int]:
+    """(refundable, commission_reversal) for ``quantity`` returned units."""
+    if suborder.discount_cents > 0 and suborder.subtotal_cents > 0:
+        discounted_line = (
+            item.line_total_cents * (suborder.subtotal_cents - suborder.discount_cents) // suborder.subtotal_cents
+        )
+    else:
+        discounted_line = item.line_total_cents
+    per_unit = discounted_line // item.quantity if item.quantity else 0
+    refundable = per_unit * quantity
+    if quantity == item.quantity:
+        refundable = discounted_line
+    commission_reversal = (refundable * suborder.commission_rate_bps + 5000) // 10000
+    return refundable, commission_reversal
+
+
 async def decide_return(
     session: AsyncSession, return_id: uuid.UUID, store_id: uuid.UUID, decision: str, decided_by: uuid.UUID
 ) -> ReturnRequest:
-    request = await session.get(ReturnRequest, return_id)
+    """Approve (with a real provider refund) or reject a return request.
+
+    Approval is idempotent: the provider refund uses a stable key per
+    return, and ledger/stock effects run only when the provider confirms
+    and the return has not been finalized yet. Re-deciding a refunded
+    return simply returns it unchanged.
+    """
+    locked = (
+        await session.execute(
+            select(ReturnRequest).where(ReturnRequest.id == return_id).with_for_update()
+        )
+    ).scalar_one_or_none()
+    request = locked
     if request is None or request.store_id != store_id:
         raise ApiError(404, "not_found", "Return request not found")
-    if request.status != "requested":
+    if request.status == "refunded":
+        return request
+    if request.status == "rejected":
         raise ApiError(409, "invalid_state", "This return has already been decided")
     if decision == "reject":
+        if request.status != "requested":
+            raise ApiError(409, "invalid_state", "This return has already been decided")
         request.status = "rejected"
         request.decided_at = utcnow()
         request.decided_by = decided_by
@@ -448,6 +644,8 @@ async def decide_return(
         return request
     if decision != "approve":
         raise ApiError(422, "invalid_decision", "decision must be approve or reject")
+    if request.status not in ("requested", "approved", "refund_failed"):
+        raise ApiError(409, "invalid_state", "This return has already been decided")
 
     item = await session.get(OrderItem, request.order_item_id)
     suborder = await session.get(Suborder, item.suborder_id) if item is not None else None
@@ -455,81 +653,106 @@ async def decide_return(
     if item is None or suborder is None or order is None:
         raise ApiError(404, "not_found", "Order item not found")
 
-    # Refund the line (after its share of any order discount) and reverse the proportional commission.
-    if suborder.discount_cents > 0 and suborder.subtotal_cents > 0:
-        refundable_line = (
-            item.line_total_cents * (suborder.subtotal_cents - suborder.discount_cents) // suborder.subtotal_cents
-        )
-    else:
-        refundable_line = item.line_total_cents
-    commission_reversal = (refundable_line * suborder.commission_rate_bps + 5000) // 10000
-    session.add(
-        LedgerEntry(
-            store_id=suborder.store_id,
-            order_id=order.id,
-            suborder_id=suborder.id,
-            entry_type="refund",
-            amount_cents=-refundable_line,
-            currency=order.currency,
-            description="Customer refund",
-        )
-    )
-    session.add(
-        LedgerEntry(
-            store_id=suborder.store_id,
-            order_id=order.id,
-            suborder_id=suborder.id,
-            entry_type="commission_reversal",
-            amount_cents=commission_reversal,
-            currency=order.currency,
-            description="Commission returned on refund",
-        )
-    )
-    refund_lines = [
-        LineInput(seller_payable_code(suborder.store_id), "debit", refundable_line - commission_reversal),
-        LineInput(PLATFORM_CASH, "credit", refundable_line),
-    ]
-    if commission_reversal > 0:
-        refund_lines.append(LineInput(PLATFORM_COMMISSION, "debit", commission_reversal))
-    await post_transaction(
+    quantity = request.quantity or item.quantity
+    refundable_line, commission_reversal = _refundable_amount(suborder, item, quantity)
+    if refundable_line <= 0:
+        raise ApiError(422, "invalid_amount", "Nothing refundable for this return")
+
+    payment = await captured_payment_for_order(session, order.id)
+    refund = await execute_refund(
         session,
-        kind="refund",
-        currency=order.currency,
+        payment=payment,
         order_id=order.id,
+        amount_cents=refundable_line,
+        currency=order.currency,
+        idempotency_key=refund_idempotency_key(request.id),
         suborder_id=suborder.id,
-        store_id=suborder.store_id,
-        lines=refund_lines,
-        memo="Return refund",
+        return_request_id=request.id,
     )
+    if refund.status != "refunded":
+        request.status = "refund_failed"
+        request.decided_at = utcnow()
+        request.decided_by = decided_by
+        await session.flush()
+        raise ApiError(502, "refund_failed", "The provider could not complete the refund; no money was moved")
 
-    # Put the stock back and record the inventory movement.
-    if item.variant_id is not None:
+    already_posted = (
         await session.execute(
-            update(ProductVariant)
-            .where(ProductVariant.id == item.variant_id)
-            .values(stock_quantity=ProductVariant.stock_quantity + item.quantity)
+            select(func.count(LedgerEntry.id)).where(
+                LedgerEntry.order_id == order.id,
+                LedgerEntry.suborder_id == suborder.id,
+                LedgerEntry.entry_type == "refund",
+                LedgerEntry.description == f"Customer refund {refund.id}",
+            )
         )
-    elif item.product_id is not None:
-        await session.execute(
-            update(Product)
-            .where(Product.id == item.product_id)
-            .values(stock_quantity=Product.stock_quantity + item.quantity)
+    ).scalar_one()
+    if int(already_posted or 0) == 0:
+        session.add(
+            LedgerEntry(
+                store_id=suborder.store_id,
+                order_id=order.id,
+                suborder_id=suborder.id,
+                entry_type="refund",
+                amount_cents=-refundable_line,
+                currency=order.currency,
+                description=f"Customer refund {refund.id}",
+            )
         )
-
-    if item.product_id is not None:
-        record_movement(
+        session.add(
+            LedgerEntry(
+                store_id=suborder.store_id,
+                order_id=order.id,
+                suborder_id=suborder.id,
+                entry_type="commission_reversal",
+                amount_cents=commission_reversal,
+                currency=order.currency,
+                description="Commission returned on refund",
+            )
+        )
+        seller_share = refundable_line - commission_reversal
+        refund_lines = [LineInput(PLATFORM_CASH, "credit", refundable_line)]
+        if seller_share > 0:
+            refund_lines.append(LineInput(seller_payable_code(suborder.store_id), "debit", seller_share))
+        if commission_reversal > 0:
+            refund_lines.append(LineInput(PLATFORM_COMMISSION, "debit", commission_reversal))
+        await post_transaction(
             session,
-            store_id=suborder.store_id,
-            product_id=item.product_id,
-            variant_id=item.variant_id,
+            kind="refund",
+            currency=order.currency,
             order_id=order.id,
-            order_item_id=item.id,
-            movement_type="return",
-            quantity_delta=item.quantity,
-            reason="return refunded",
+            suborder_id=suborder.id,
+            store_id=suborder.store_id,
+            lines=refund_lines,
+            memo="Return refund",
         )
+
+        if item.variant_id is not None:
+            await session.execute(
+                update(ProductVariant)
+                .where(ProductVariant.id == item.variant_id)
+                .values(stock_quantity=ProductVariant.stock_quantity + quantity)
+            )
+        elif item.product_id is not None:
+            await session.execute(
+                update(Product)
+                .where(Product.id == item.product_id)
+                .values(stock_quantity=Product.stock_quantity + quantity)
+            )
+        if item.product_id is not None:
+            record_movement(
+                session,
+                store_id=suborder.store_id,
+                product_id=item.product_id,
+                variant_id=item.variant_id,
+                order_id=order.id,
+                order_item_id=item.id,
+                movement_type="return",
+                quantity_delta=quantity,
+                reason="return refunded",
+            )
 
     request.status = "refunded"
+    request.refund_amount_cents = refundable_line
     request.decided_at = utcnow()
     request.decided_by = decided_by
     await _refresh_suborder_refund_state(session, suborder.id)
@@ -547,27 +770,131 @@ async def decide_return(
     return request
 
 
+async def refund_order_amount(
+    session: AsyncSession,
+    *,
+    order_id: uuid.UUID,
+    amount_cents: int,
+    idempotency_key: str,
+    actor_id: uuid.UUID | None = None,
+) -> Refund:
+    """Manual (finance) partial/full refund of a captured order.
+
+    Used by the admin/finance surface. The provider call is idempotent
+    under the caller-supplied key; ledger effects post only on provider
+    confirmation and only once per refund row.
+    """
+    if amount_cents <= 0:
+        raise ApiError(422, "invalid_amount", "Refund amount must be positive")
+    order = (
+        await session.execute(select(Order).where(Order.id == order_id).with_for_update())
+    ).scalar_one_or_none()
+    if order is None:
+        raise ApiError(404, "not_found", "Order not found")
+    existing = (
+        await session.execute(select(Refund).where(Refund.idempotency_key == idempotency_key))
+    ).scalar_one_or_none()
+    if existing is not None and existing.status == "refunded":
+        return existing
+    payment = await captured_payment_for_order(session, order.id)
+    refund = await execute_refund(
+        session,
+        payment=payment,
+        order_id=order.id,
+        amount_cents=amount_cents,
+        currency=order.currency,
+        idempotency_key=idempotency_key,
+    )
+    if refund.status != "refunded":
+        raise ApiError(502, "refund_failed", "The provider could not complete the refund; no money was moved")
+    posted = (
+        await session.execute(
+            select(func.count(LedgerEntry.id)).where(
+                LedgerEntry.order_id == order.id,
+                LedgerEntry.entry_type == "refund",
+                LedgerEntry.description == f"Customer refund {refund.id}",
+            )
+        )
+    ).scalar_one()
+    if int(posted or 0) == 0:
+        suborders = list(
+            (await session.execute(select(Suborder).where(Suborder.order_id == order.id))).scalars()
+        )
+        remaining = amount_cents
+        for suborder in suborders:
+            if remaining <= 0:
+                break
+            share = min(remaining, suborder.total_cents)
+            commission_reversal = (share * suborder.commission_rate_bps + 5000) // 10000
+            session.add(
+                LedgerEntry(
+                    store_id=suborder.store_id,
+                    order_id=order.id,
+                    suborder_id=suborder.id,
+                    entry_type="refund",
+                    amount_cents=-share,
+                    currency=order.currency,
+                    description=f"Customer refund {refund.id}",
+                )
+            )
+            session.add(
+                LedgerEntry(
+                    store_id=suborder.store_id,
+                    order_id=order.id,
+                    suborder_id=suborder.id,
+                    entry_type="commission_reversal",
+                    amount_cents=commission_reversal,
+                    currency=order.currency,
+                    description="Commission returned on refund",
+                )
+            )
+            seller_share = share - commission_reversal
+            lines = [LineInput(PLATFORM_CASH, "credit", share)]
+            if seller_share > 0:
+                lines.append(LineInput(seller_payable_code(suborder.store_id), "debit", seller_share))
+            if commission_reversal > 0:
+                lines.append(LineInput(PLATFORM_COMMISSION, "debit", commission_reversal))
+            await post_transaction(
+                session,
+                kind="refund",
+                currency=order.currency,
+                order_id=order.id,
+                suborder_id=suborder.id,
+                store_id=suborder.store_id,
+                lines=lines,
+                memo="Manual refund",
+            )
+            remaining -= share
+    await _refresh_order_status(session, order.id)
+    await session.flush()
+    return refund
+
+
 async def _refresh_suborder_refund_state(session: AsyncSession, suborder_id: uuid.UUID) -> None:
     suborder = await session.get(Suborder, suborder_id)
     if suborder is None:
         return
     previous = suborder.status
     items = list((await session.execute(select(OrderItem).where(OrderItem.suborder_id == suborder_id))).scalars())
-    refunded_ids = set(
+    refunded = list(
         (
             await session.execute(
-                select(ReturnRequest.order_item_id).where(
+                select(ReturnRequest.order_item_id, ReturnRequest.quantity).where(
                     ReturnRequest.store_id == suborder.store_id,
                     ReturnRequest.status == "refunded",
                 )
             )
-        ).scalars()
+        ).all()
     )
-    refunded_items = [item for item in items if item.id in refunded_ids]
+    refunded_qty: dict[uuid.UUID, int] = defaultdict(int)
+    for item_id, qty in refunded:
+        refunded_qty[item_id] += int(qty or 0)
+    fully = all(refunded_qty.get(item.id, 0) >= item.quantity for item in items) if items else False
+    partially = any(refunded_qty.get(item.id, 0) > 0 for item in items)
     new_status = previous
-    if refunded_items and len(refunded_items) == len(items):
+    if fully:
         new_status = "refunded"
-    elif refunded_items:
+    elif partially:
         new_status = "partially_refunded"
     if new_status != previous:
         suborder.status = new_status
@@ -594,7 +921,7 @@ async def _refresh_order_status(session: AsyncSession, order_id: uuid.UUID) -> N
         return
     new_status = previous
     if all(status in ("refunded", "cancelled") for status in statuses):
-        new_status = "refunded"
+        new_status = "refunded" if any(status == "refunded" for status in statuses) else previous
     elif any(status in ("refunded", "partially_refunded") for status in statuses):
         new_status = "partially_refunded"
     elif all(status == "delivered" for status in statuses):

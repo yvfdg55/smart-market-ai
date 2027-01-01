@@ -51,3 +51,10 @@ async def cleanup_expired_idempotency_keys_job(session: AsyncSession) -> int:
     if stale:
         await session.execute(delete(IdempotencyRecord).where(IdempotencyRecord.id.in_(stale)))
     return len(stale)
+
+
+async def expire_reservations_job(session: AsyncSession) -> int:
+    """Release expired stock holds and cancel their unpaid orders."""
+    from app.modules.inventory.service import expire_due_reservations
+
+    return await expire_due_reservations(session)

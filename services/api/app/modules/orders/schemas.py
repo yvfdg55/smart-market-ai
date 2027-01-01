@@ -67,6 +67,7 @@ class OrderOut(BaseModel):
     total_cents: int
     coupon_code: str | None = None
     status: str
+    payment_expires_at: datetime | None = None
     ship_name: str
     ship_phone: str
     ship_address: str
@@ -79,6 +80,7 @@ class OrderOut(BaseModel):
 
 class ReturnIn(BaseModel):
     reason: str = Field(min_length=3, max_length=1000)
+    quantity: int | None = Field(default=None, ge=1)
 
 
 class ReturnDecisionIn(BaseModel):
@@ -93,8 +95,11 @@ class ReturnOut(BaseModel):
     order_id: uuid.UUID
     store_id: uuid.UUID
     reason: str
+    quantity: int = 1
+    refund_amount_cents: int = 0
     status: str
     created_at: datetime
+    decided_at: datetime | None = None
 
 
 class ShipIn(BaseModel):

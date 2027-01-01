@@ -81,6 +81,19 @@ async def upload_media(
         raise ApiError(422, "unsupported_media_type", "Only JPEG, PNG or WebP images are accepted")
     content_type, extension = sniffed
 
+    # Magic bytes alone can hide a polyglot/corrupt file; require the image
+    # to actually decode (and strip nothing: the stored bytes stay as sent,
+    # but undecodable payloads never reach disk).
+    try:
+        from io import BytesIO
+
+        from PIL import Image
+
+        with Image.open(BytesIO(data)) as image:
+            image.verify()
+    except Exception as exc:  # noqa: BLE001 - any decode failure is a bad upload
+        raise ApiError(422, "unsupported_media_type", "The uploaded file is not a valid image") from exc
+
     asset_id = uuid.uuid4()
     relative_path = f"{asset_id}.{extension}"
     root = settings.media_root

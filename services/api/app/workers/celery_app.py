@@ -60,6 +60,10 @@ def create_celery(settings: Settings | None = None) -> Celery:
                 "task": "smart_market.maintenance.cleanup_expired_idempotency_keys",
                 "schedule": timedelta(hours=6),
             },
+            "expire-reservations": {
+                "task": "smart_market.maintenance.expire_reservations",
+                "schedule": timedelta(minutes=5),
+            },
             "reindex-products": {
                 "task": "smart_market.products.reindex",
                 "schedule": crontab(hour=3, minute=0),

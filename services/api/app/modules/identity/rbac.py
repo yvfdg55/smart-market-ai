@@ -49,6 +49,7 @@ class Capability(StrEnum):
     ADMIN_FRAUD_READ = "admin.fraud.read"
     ADMIN_COUPONS_MANAGE = "admin.coupons.manage"
     ADMIN_REVIEW_MODERATE = "admin.review.moderate"
+    ADMIN_REFUND_EXECUTE = "admin.refund.execute"
     AI_RECOMMEND_READ = "ai.recommend"
 
     SUPPORT_TICKET_READ = "support.ticket.read"
@@ -81,6 +82,7 @@ ROLE_CAPABILITIES: dict[Role, frozenset[Capability]] = {
             Capability.ADMIN_FRAUD_READ,
             Capability.ADMIN_COUPONS_MANAGE,
             Capability.ADMIN_REVIEW_MODERATE,
+            Capability.ADMIN_REFUND_EXECUTE,
         }
     ),
     Role.SELLER: frozenset(

@@ -215,12 +215,32 @@ async def pay_my_order(
     order_id: uuid.UUID,
     auth: Annotated[AuthContext, Depends(require_capability(Capability.ORDER_PLACE))],
     session: DB,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> OrderOut:
     order = await _own_order(session, order_id, auth.user.id)
-    order = await service.pay_order(session, order)
+    order = await service.pay_order(session, order, idempotency_key=idempotency_key)
     await record_audit(
         session,
         action="order.paid",
+        actor_id=auth.user.id,
+        actor_role=auth.user.role,
+        resource_type="order",
+        resource_id=order.id,
+    )
+    return await order_out(session, order)
+
+
+@customer_router.post("/{order_id}/cancel", response_model=OrderOut)
+async def cancel_my_order(
+    order_id: uuid.UUID,
+    auth: Annotated[AuthContext, Depends(require_capability(Capability.ORDER_PLACE))],
+    session: DB,
+) -> OrderOut:
+    order = await _own_order(session, order_id, auth.user.id)
+    order = await service.cancel_order(session, order)
+    await record_audit(
+        session,
+        action="order.cancelled",
         actor_id=auth.user.id,
         actor_role=auth.user.role,
         resource_type="order",
@@ -249,7 +269,9 @@ async def request_return(
     auth: Annotated[AuthContext, Depends(require_capability(Capability.ORDER_RETURN_REQUEST))],
     session: DB,
 ) -> ReturnRequest:
-    request = await service.request_return(session, order_item_id, auth.user.id, payload.reason)
+    request = await service.request_return(
+        session, order_item_id, auth.user.id, payload.reason, quantity=payload.quantity
+    )
     await record_audit(
         session,
         action="return.requested",

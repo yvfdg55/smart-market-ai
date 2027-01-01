@@ -28,7 +28,8 @@ from app.modules.identity import service as identity_service
 from app.modules.identity.deps import AuthContext, require_capability
 from app.modules.identity.models import User, UserSession
 from app.modules.identity.rbac import Capability, Role
-from app.modules.orders.models import LedgerEntry, Order, ReturnRequest
+from app.modules.orders import service as orders_service
+from app.modules.orders.models import LedgerEntry, Order, Refund, ReturnRequest
 from app.modules.stores.models import Store
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -278,9 +279,30 @@ class RefundAdminOut(BaseModel):
     store_id: uuid.UUID
     customer_id: uuid.UUID
     reason: str
+    quantity: int = 1
+    refund_amount_cents: int = 0
+    currency: str = "EGP"
     status: str
     created_at: datetime
     decided_at: datetime | None
+
+
+class RefundExecuteIn(BaseModel):
+    amount_cents: int = Field(gt=0)
+    idempotency_key: str = Field(min_length=8, max_length=128)
+    reason: str = Field(default="", max_length=500)
+
+
+class RefundExecuteOut(BaseModel):
+    id: uuid.UUID
+    order_id: uuid.UUID
+    payment_id: uuid.UUID
+    amount_cents: int
+    currency: str
+    status: str
+    provider: str
+    provider_ref: str | None
+    created_at: datetime
 
 
 @router.get("/refunds", response_model=list[RefundAdminOut])
@@ -288,9 +310,61 @@ async def list_refunds(
     auth: Annotated[AuthContext, Depends(require_capability(Capability.ADMIN_ORDER_READ))],
     session: DB,
     limit: int = Query(default=100, ge=1, le=200),
-) -> list[ReturnRequest]:
-    result = await session.execute(select(ReturnRequest).order_by(ReturnRequest.created_at.desc()).limit(limit))
-    return list(result.scalars().all())
+) -> list[RefundAdminOut]:
+    result = await session.execute(
+        select(ReturnRequest, Order.currency)
+        .join(Order, Order.id == ReturnRequest.order_id)
+        .order_by(ReturnRequest.created_at.desc())
+        .limit(limit)
+    )
+    return [
+        RefundAdminOut(
+            id=row.id,
+            order_id=row.order_id,
+            store_id=row.store_id,
+            customer_id=row.customer_id,
+            reason=row.reason,
+            quantity=row.quantity,
+            refund_amount_cents=row.refund_amount_cents,
+            currency=currency,
+            status=row.status,
+            created_at=row.created_at,
+            decided_at=row.decided_at,
+        )
+        for row, currency in result.all()
+    ]
+
+
+@router.post("/orders/{order_id}/refund", response_model=RefundExecuteOut)
+async def execute_order_refund(
+    order_id: uuid.UUID,
+    payload: RefundExecuteIn,
+    auth: Annotated[AuthContext, Depends(require_capability(Capability.ADMIN_REFUND_EXECUTE))],
+    session: DB,
+) -> Refund:
+    """Finance-only manual refund (full or partial) through the provider."""
+    refund = await orders_service.refund_order_amount(
+        session,
+        order_id=order_id,
+        amount_cents=payload.amount_cents,
+        idempotency_key=payload.idempotency_key,
+        actor_id=auth.user.id,
+    )
+    await record_audit(
+        session,
+        action="refund.executed",
+        actor_id=auth.user.id,
+        actor_role=auth.user.role,
+        resource_type="refund",
+        resource_id=refund.id,
+        details={
+            "order_id": str(order_id),
+            "amount_cents": refund.amount_cents,
+            "idempotency_key": payload.idempotency_key,
+            "reason": payload.reason,
+        },
+    )
+    return refund
 
 
 class ReportSeriesPoint(BaseModel):
