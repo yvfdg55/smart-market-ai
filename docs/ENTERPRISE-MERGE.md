@@ -9,10 +9,13 @@
 
 ## 1. الدفع (Payments)
 
-- **مزود HTTP حقيقي** (`services/api/app/modules/orders/payments.py`):
-  `HttpPaymentProvider` يتصل ببوابة خارجية عبر HTTPS (`POST /charges`
-  و`POST /refunds`) بمفتاح Bearer ومفتاح `Idempotency-Key` مستقر لكل عملية
-  (`order:{order_id}:capture` للدفع، ومفتاح فريد لكل استرداد). يعيد المحاولة
+- **موائم HTTP عام، وليس تكاملًا مع مزوّد تجاري معيّن** (`services/api/app/modules/orders/payments.py`):
+  `HttpPaymentProvider` يتصل بخدمة توافق عقد المشروع عبر HTTPS (`POST /charges`
+  و`POST /refunds`) بمفتاح Bearer. مفتاح الدفع المستقر `order:{order_id}:capture`
+  يُرسل في JSON ويُشتق خادميًا لكل الطلبات وإعادات المحاولة؛ مفاتيح العميل
+  لا تغيّر مفتاح المزود، ومفتاح الاسترداد ثابت لكل عملية. لا توجد Webhooks أو
+  معالجة SCA/3DS أو مصالحة غير متزامنة أو اعتماد/اختبار Sandbox لمزوّد تجاري.
+  يعيد المحاولة
   حتى 3 مرات بتراجع أسي على أخطاء الشبكة و408/425/429/5xx فقط؛ الرفض الدائم
   (402) لا يُعاد أبدًا. المحاكي المحلي `LocalSimulatorProvider` مخصص للتطوير
   والاختبار فقط وترفضه إعدادات الإنتاج.
@@ -30,8 +33,8 @@
 
 | العملية | المسار | الترويسات | الجسم | الاستجابة المتوقعة |
 |---|---|---|---|---|
-| الالتقاط | `POST /charges` | `Authorization: Bearer …`، `Idempotency-Key` | `{order_id, amount_cents, currency, idempotency_key, metadata}` | `{status: captured\|failed\|requires_action, provider_ref, decline_code}` |
-| الاسترداد | `POST /refunds` | نفسها | `{payment_id, order_id, amount_cents, currency, idempotency_key, reason}` | `{status: refunded\|failed, provider_ref, decline_code}` |
+| الالتقاط | `POST /charges` | `Authorization: Bearer …` | `{order_id, amount_cents, currency, idempotency_key}` | `{status: captured\|failed\|requires_action, charge_id, decline_code?}`؛ `charge_id` مطلوب عند `captured` |
+| الاسترداد | `POST /refunds` | `Authorization: Bearer …` | `{charge_id, amount_cents, currency, idempotency_key}` | `{status: refunded\|failed, refund_id?, decline_code?}` |
 
 ## 2. حجز المخزون (Reservations)
 
@@ -96,8 +99,8 @@
   استرداد يدوي جزئي مع السقف، انتهاء الحجز، رفض الدفع بعد الانتهاء،
   انتحال X-Real-IP، تدوير المفاتيح، رفض الصور الفاسدة، إعادة محاولة
   البوابة بالمفتاح نفسه، وعدم إعادة الرفض الدائم.
-- اختبارات الواجهة: `apps/web/tests/order-actions.test.ts` تتحقق من تمرير
-  `Idempotency-Key` للدفع و`quantity` للإرجاع ونداء الإلغاء.
+- اختبارات الواجهة: `apps/web/tests/order-actions.test.ts` تتحقق من استخدام
+  مسار الدفع بمفتاح المزود الثابت المولّد خادميًا، و`quantity` للإرجاع ونداء الإلغاء.
 - CI (`.github/workflows/ci.yml`): pytest + ruff على SQLite، وترحيل +
   اختبارات RLS على PostgreSQL حقيقي (pgvector)، وفحص أنواع واختبارات
   وبناء الواجهة.

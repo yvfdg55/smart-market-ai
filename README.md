@@ -1,6 +1,6 @@
 # Smart Market AI
 
-Multi-vendor marketplace with a fully local AI and ML stack. Self-hosted, offline after setup, no external services at run time.
+Multi-vendor marketplace with a local deterministic AI/ML stack. The core app can be self-hosted; production payments require a separately configured gateway, and the included mail sink is local-only.
 
 **الحالة: المراحل 0–4 مغلقة، والمرحلة 5 منجزة في الـ API (تنبؤ، تنبيهات مخزون، تسعير مقترح، إشارات احتيال — قراءة فقط).** راجع `docs/SECURITY.md` و`docs/AI.md` و`docs/INSIGHTS.md`.
 
@@ -33,7 +33,7 @@ docker compose -f infra/compose/docker-compose.yml up -d --build
 
 ما يُنشأ: `db` (pgvector) مع أدوار `smart_market_migrator` (يملك المخطط) و`smart_market_app` (قراءة/كتابة صفوف فقط)، `migrate` (يشغّل `alembic upgrade head` ثم ينتهي)، `api`، `gateway` على `127.0.0.1:8080`، و`prometheus` و`grafana` على `127.0.0.1:3000`.
 
-بعد ذلك يعمل كل شيء بلا إنترنت: الصور محلية، لا CDN ولا API خارجي.
+بعد الإعداد يمكن تشغيل الوظائف المحلية بلا CDN أو API للذكاء الاصطناعي؛ الدفع الإنتاجي يتطلب خدمة بوابة توافق عقد المشروع، والبريد المرفق محلي فقط.
 
 ### تحقق سريع
 
@@ -87,7 +87,7 @@ uvicorn app.main:app --reload
 - [x] دور تشغيل بلا صلاحيات إنشاء ولا superuser (متحقق عملياً)
 - [x] `security-tests/` + `docs/SECURITY.md`
 - [x] اختبار «صفر اتصال خارجي» (فحص ثابت + حجب sockets أثناء الطلب)
-- [x] `docker-compose config` صالح + `nginx -t` ناجح + `pip-audit`: لا ثغرات معروفة
+- [x] `docker-compose config` صالح + `nginx -t` ناجح (نتائج تاريخية)؛ فحص Python الحالي يرصد CVE-2026-137940 في Pillow 13.0.0 دون إصدار إصلاح معروف وقت التدقيق — راجع `docs/SECURITY-REPORT.md`
 - [ ] تشغيل `docker compose up` على جهاز فيه Docker (لم يتوفر daemon في بيئة التنفيذ)
 
 ## Phase 1 acceptance
