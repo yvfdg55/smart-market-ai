@@ -6,6 +6,7 @@ Every value comes from the environment (prefix ``SMA_``) or from a local
 
 from __future__ import annotations
 
+import re
 from functools import lru_cache
 from pathlib import Path
 
@@ -49,6 +50,7 @@ class Settings(BaseSettings):
 
     # --- Authentication and sessions -------------------------------------
     secret_key: str = DEFAULT_DEV_SECRET
+    field_encryption_key: str | None = None
     session_cookie_name: str = "sma_session"
     csrf_header_name: str = "X-CSRF-Token"
     session_ttl_hours: int = 12
@@ -90,8 +92,12 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _production_requires_real_secret(self) -> Settings:
-        if self.is_production and self.secret_key == DEFAULT_DEV_SECRET:
-            raise ValueError("SMA_SECRET_KEY must be set to a private value in production")
+        if self.is_production and (
+            self.secret_key == DEFAULT_DEV_SECRET or len(self.secret_key.strip()) < 32
+        ):
+            raise ValueError("SMA_SECRET_KEY must be a private value of at least 32 characters in production")
+        if self.is_production and not re.fullmatch(r"[0-9a-fA-F]{64}", self.field_encryption_key or ""):
+            raise ValueError("SMA_FIELD_ENCRYPTION_KEY must be 64 hexadecimal characters in production")
         return self
 
     @property

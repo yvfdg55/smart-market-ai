@@ -9,6 +9,7 @@ from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, String, U
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
+from app.core.field_encryption import EncryptedString
 
 
 class User(Base):
@@ -29,7 +30,7 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(32), nullable=False, default="CUSTOMER")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     email_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
-    mfa_secret: Mapped[str | None] = mapped_column(String(64))
+    mfa_secret: Mapped[str | None] = mapped_column(EncryptedString(256))
     mfa_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)

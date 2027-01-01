@@ -22,6 +22,7 @@ os.environ["SMA_REDIS_URL"] = ""
 os.environ["SMA_MEDIA_ROOT"] = str(_TMP_DIR / "media")
 os.environ["SMA_MAIL_DIR"] = str(_TMP_DIR / "mail")
 os.environ.setdefault("SMA_SECRET_KEY", "test-secret-key-not-for-production")
+os.environ.setdefault("SMA_FIELD_ENCRYPTION_KEY", "4f" * 32)
 
 import pytest
 from app.core import rate_limit

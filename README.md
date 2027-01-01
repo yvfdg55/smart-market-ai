@@ -69,10 +69,15 @@ uvicorn app.main:app --reload
 | `SMA_DATABASE_URL` | اتصال دور التشغيل (غير superuser) |
 | `SMA_MIGRATION_DATABASE_URL` | اتصال دور الترحيل — يُستخدم في Alembic فقط عند وجوده |
 | `SMA_REDIS_URL` | اتصال الكاش؛ فراغه يعطّل التحقق من الكاش |
-| `SMA_ALLOWED_HOSTS` | قائمة JSON لمصادر المضيف المسموحة |
+| `SMA_ALLOWED_HOSTS` | قائمة JSON للمضيفين؛ في Compose يجب أن تتضمن `api` للاتصال الداخلي |
+| `SMA_SECRET_KEY` | سر خاص عشوائي لا يقل عن 32 محرفًا؛ مطلوب في الإنتاج ولا يُرفع إلى GitHub |
+| `SMA_FIELD_ENCRYPTION_KEY` | مفتاح hex خاص من 32 بايت لتشفير أسرار MFA؛ مطلوب في الإنتاج ويجب حفظ نسخة احتياطية آمنة منه |
+| `SMA_MEDIA_ROOT` | مسار الوسائط المرفوعة؛ Compose يربطه بمجلد دائم |
 | `SMA_MAIL_DIR` | مجلد صندوق البريد المحلي (رسائل التحقق وإعادة التعيين كملفات `.eml`؛ لا مزوّد بريد خارجي) |
 | `SMA_WORKER_BROKER_URL` | وسيط Celery (RabbitMQ في Compose، أو Redis محلياً؛ افتراضياً `redis://127.0.0.1:6379/1`) |
 | `SMA_WORKER_RESULT_BACKEND` | مخزن نتائج المهام (Redis في Compose) |
+
+ولإنشاء مفتاح تشفير جديد محليًا: `python -c 'import secrets; print(secrets.token_hex(32))'`. لا تغيّر المفتاح بعد تشفير البيانات؛ فقدانه يمنع فك أسرار MFA، ويجب حفظه خارج المستودع مع نسخة احتياطية محمية. ترحيل `0014_encrypt_mfa_secrets` يحوّل الأسرار الموجودة إلى AES-256-GCM، والرجوع إلى الترحيل السابق يعيدها إلى النص الصريح حتى تبقى النسخة البرمجية القديمة متوافقة.
 
 ## Phase 0 acceptance
 

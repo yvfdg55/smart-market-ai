@@ -67,6 +67,8 @@ services:
     command: ["alembic", "upgrade", "head"]
     environment:
       SMA_ENVIRONMENT: ${SMA_ENVIRONMENT:-production}
+      SMA_SECRET_KEY: ${SMA_SECRET_KEY:?set SMA_SECRET_KEY in .env}
+      SMA_FIELD_ENCRYPTION_KEY: ${SMA_FIELD_ENCRYPTION_KEY:?set SMA_FIELD_ENCRYPTION_KEY in .env}
       SMA_DATABASE_URL: postgresql+asyncpg://smart_market_migrator:${MIGRATOR_PASSWORD}@db:5432/${POSTGRES_DB:-smart_market}
       SMA_MIGRATION_DATABASE_URL: postgresql+asyncpg://smart_market_migrator:${MIGRATOR_PASSWORD}@db:5432/${POSTGRES_DB:-smart_market}
     depends_on:
@@ -86,14 +88,18 @@ services:
     restart: unless-stopped
     environment:
       SMA_ENVIRONMENT: ${SMA_ENVIRONMENT:-production}
+      SMA_SECRET_KEY: ${SMA_SECRET_KEY:?set SMA_SECRET_KEY in .env}
       SMA_DATABASE_URL: postgresql+asyncpg://smart_market_app:${APP_PASSWORD}@db:5432/${POSTGRES_DB:-smart_market}
       SMA_REDIS_URL: redis://cache:6379/0
-      SMA_ALLOWED_HOSTS: '["localhost", "127.0.0.1"]'
+      SMA_ALLOWED_HOSTS: ${SMA_ALLOWED_HOSTS:?set SMA_ALLOWED_HOSTS in .env}
+      SMA_FIELD_ENCRYPTION_KEY: ${SMA_FIELD_ENCRYPTION_KEY:?set SMA_FIELD_ENCRYPTION_KEY in .env}
       SMA_MAIL_DIR: /var/lib/smart-market/mail
+      SMA_MEDIA_ROOT: /var/lib/smart-market/media
       SMA_WORKER_BROKER_URL: amqp://sma:${RABBITMQ_PASSWORD}@rabbitmq:5672//
       SMA_WORKER_RESULT_BACKEND: redis://cache:6379/2
     volumes:
       - mail_data:/var/lib/smart-market/mail
+      - media_data:/var/lib/smart-market/media
     depends_on:
       db:
         condition: service_healthy
@@ -136,6 +142,8 @@ services:
       - indexing,maintenance
     environment:
       SMA_ENVIRONMENT: ${SMA_ENVIRONMENT:-production}
+      SMA_SECRET_KEY: ${SMA_SECRET_KEY:?set SMA_SECRET_KEY in .env}
+      SMA_FIELD_ENCRYPTION_KEY: ${SMA_FIELD_ENCRYPTION_KEY:?set SMA_FIELD_ENCRYPTION_KEY in .env}
       SMA_DATABASE_URL: postgresql+asyncpg://smart_market_app:${APP_PASSWORD}@db:5432/${POSTGRES_DB:-smart_market}
       SMA_REDIS_URL: redis://cache:6379/0
       SMA_WORKER_BROKER_URL: amqp://sma:${RABBITMQ_PASSWORD}@rabbitmq:5672//
@@ -237,6 +245,7 @@ volumes:
   grafana_data:
   rabbitmq_data:
   mail_data:
+  media_data:
 
 networks:
   edge:
