@@ -55,6 +55,14 @@ scripts/restore.sh /var/backups/smart-market/sma-backup-<ts>.tar.gz.enc
 - صفحة `/admin/models`: عرض السجل وزر تحقق لكل نموذج مع إشعار النتيجة.
 - لا تُنزَّل أوزان ولا تُستدعى خدمات خارجية؛ استبدال أي مكوّن بنموذج محلي آخر يكون بإضافة مُتحقِّق جديد ووصف في السجل دون تغيير بقية الأنظمة.
 
+## الدفع والحجوزات والاسترداد
+
+- البوابة: `SMA_PAYMENT_PROVIDER=http_gateway` مع `SMA_PAYMENT_GATEWAY_BASE_URL=https://…` و`SMA_PAYMENT_GATEWAY_API_KEY` (العقد في `docs/ENTERPRISE-MERGE.md`). الإنتاج يرفض المحاكي والبوابة غير HTTPS.
+- إعادة المحاولة: حتى `SMA_PAYMENT_MAX_ATTEMPTS` مرات بنفس `Idempotency-Key` على أخطاء الشبكة و408/425/429/5xx فقط؛ الرفض الدائم (402) لا يُعاد.
+- انتهاء الحجوزات: مهمة `smart_market.maintenance.expire_reservations` كل 5 دقائق عبر Celery beat في خدمة `worker`؛ المهلة `SMA_PAYMENT_RESERVATION_TTL_MINUTES` (افتراضي 30). تعطّل الـ beat يعني بقاء المخزون محجوزًا — راقب تأخر آخر تشغيل ناجح.
+- استرداد فاشل: الإرجاع في حالة `refund_failed` بلا أثر مالي؛ يعيد البائع المحاولة من صفحة `/seller/orders` (زر حالة الاسترداد). تكرار المحاولة آمن بمفتاح فريد لكل إرجاع.
+- الوكلاء الموثوقون: اضبط `SMA_TRUSTED_PROXY_HOSTS` بعناوين الوكيل العكسي فقط حتى تُحترم ترويسات التوجيه في تحديد المعدل والتدقيق.
+
 ## استكشاف الأخطاء
 
 | العَرَض | الفحص | المعالجة |

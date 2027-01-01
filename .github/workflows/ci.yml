@@ -1,0 +1,131 @@
+name: CI
+
+on:
+  push:
+    branches: [integration/enterprise-merge, main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend (pytest + ruff)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: services/api/requirements-dev.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r services/api/requirements-dev.txt ruff
+      - name: Lint (ruff)
+        run: ruff check services/api/app services/api/tests security-tests
+      - name: Run backend tests
+        run: python -m pytest --junitxml=junit-backend.xml
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-junit
+          path: junit-backend.xml
+          if-no-files-found: ignore
+
+  backend-postgres:
+    name: Backend on PostgreSQL (RLS + migrations)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres-ci
+          POSTGRES_DB: smart_market_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d smart_market_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: services/api/requirements-dev.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r services/api/requirements-dev.txt
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client
+      - name: Create least-privilege roles
+        env:
+          PGPASSWORD: postgres-ci
+        run: |
+          psql -h 127.0.0.1 -U postgres -d smart_market_test -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE smart_market_migrator LOGIN PASSWORD 'migrator-ci' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+          CREATE ROLE smart_market_app LOGIN PASSWORD 'app-ci' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+          ALTER SCHEMA public OWNER TO smart_market_migrator;
+          GRANT USAGE ON SCHEMA public TO smart_market_app;
+          GRANT CREATE, USAGE ON SCHEMA public TO smart_market_migrator;
+          GRANT CONNECT ON DATABASE smart_market_test TO smart_market_app;
+          SQL
+      - name: Run migrations as migrator
+        working-directory: services/api
+        env:
+          SMA_ENVIRONMENT: production
+          SMA_SECRET_KEY: ci-only-secret-key-that-is-long-enough-123456
+          SMA_FIELD_ENCRYPTION_KEY: "4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f"
+          SMA_DATABASE_URL: postgresql+asyncpg://smart_market_migrator:migrator-ci@127.0.0.1:5432/smart_market_test
+          SMA_MIGRATION_DATABASE_URL: postgresql+asyncpg://smart_market_migrator:migrator-ci@127.0.0.1:5432/smart_market_test
+          SMA_PAYMENT_PROVIDER: http_gateway
+          SMA_PAYMENT_GATEWAY_BASE_URL: https://payments.example.com
+          SMA_PAYMENT_GATEWAY_API_KEY: ci-gateway-key
+        run: python -m alembic upgrade head
+      - name: Grant runtime role access to migrated tables
+        env:
+          PGPASSWORD: postgres-ci
+        run: |
+          psql -h 127.0.0.1 -U postgres -d smart_market_test -v ON_ERROR_STOP=1 <<'SQL'
+          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO smart_market_app;
+          GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO smart_market_app;
+          SQL
+      - name: Run RLS tests as the runtime role
+        env:
+          SMA_TEST_POSTGRES_URL: postgresql+asyncpg://smart_market_app:app-ci@127.0.0.1:5432/smart_market_test
+          SMA_TEST_POSTGRES_MIGRATOR_URL: postgresql+asyncpg://smart_market_migrator:migrator-ci@127.0.0.1:5432/smart_market_test
+        run: python -m pytest security-tests/test_rls_postgres.py -q
+
+  web:
+    name: Web (typecheck + vitest + build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit tests
+        run: npm test
+      - name: Production build
+        run: npm run build

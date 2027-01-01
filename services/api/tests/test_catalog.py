@@ -120,7 +120,13 @@ def test_product_image_must_belong_to_the_seller(app) -> None:
     seller_a, token_a, _ = make_seller(app, "img-a@example.com", "img-shop-a")
     seller_b, token_b, _ = make_seller(app, "img-b@example.com", "img-shop-b")
 
-    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+    from io import BytesIO
+
+    from PIL import Image
+
+    _buffer = BytesIO()
+    Image.new("RGB", (2, 2), color=(10, 20, 30)).save(_buffer, format="PNG")
+    png = _buffer.getvalue()
     media_b = seller_b.post(
         f"{API}/media",
         files={"file": ("photo.png", png, "image/png")},

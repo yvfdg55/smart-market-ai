@@ -6,8 +6,28 @@ from fastapi.testclient import TestClient
 
 from testsupport import API, csrf, register_and_login
 
-PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
-JPEG_BYTES = b"\xff\xd8\xff\xe0" + b"\x00" * 32
+def _png_bytes() -> bytes:
+    from io import BytesIO
+
+    from PIL import Image
+
+    buffer = BytesIO()
+    Image.new("RGB", (2, 2), color=(10, 20, 30)).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def _jpeg_bytes() -> bytes:
+    from io import BytesIO
+
+    from PIL import Image
+
+    buffer = BytesIO()
+    Image.new("RGB", (2, 2), color=(30, 20, 10)).save(buffer, format="JPEG")
+    return buffer.getvalue()
+
+
+PNG_BYTES = _png_bytes()
+JPEG_BYTES = _jpeg_bytes()
 
 
 def _upload(client, token: str, data: bytes, filename: str = "photo.png", content_type: str = "image/png"):
@@ -69,7 +89,7 @@ def test_published_product_image_is_public_and_draft_is_not(app) -> None:
     from testsupport import create_product, make_seller
 
     seller, token, _ = make_seller(app, "pubimg@example.com", "pubimg-shop")
-    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+    png = PNG_BYTES
 
     published_media = _upload(seller, token, png).json()
     create_product(seller, token, "with-image", price_cents=1000, status="published")

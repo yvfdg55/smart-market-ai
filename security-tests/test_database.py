@@ -183,17 +183,23 @@ def test_inventory_movements_track_every_stock_change(app) -> None:
             (product_hex,),
         ).fetchall()
         deltas = sorted(rows)
-        assert deltas == [("adjustment", 7), ("initial", 5), ("return", 2), ("sale", -2)]
-        assert sum(delta for _, delta in rows) == 12
+        assert deltas == [
+            ("adjustment", 7),
+            ("initial", 5),
+            ("reserve", -2),
+            ("return", 2),
+            ("sale", -2),
+        ]
+        assert sum(delta for _, delta in rows) == 10
         stock = connection.execute(
             "SELECT stock_quantity FROM products WHERE id = ?", (product_hex,)
         ).fetchone()[0]
-        assert stock == 12
+        assert stock == 12  # 5 - 2 reserved + 7 adjustment + 2 returned
         linked = connection.execute(
             "SELECT COUNT(*) FROM inventory_movements WHERE order_id = ? AND order_item_id IS NOT NULL",
             (uuid.UUID(order["id"]).hex,),
         ).fetchone()[0]
-        assert linked == 2
+        assert linked == 3  # reserve + sale + return movements for the line
     finally:
         connection.close()
 

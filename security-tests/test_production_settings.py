@@ -24,9 +24,40 @@ def test_production_accepts_long_secrets_and_a_valid_field_key() -> None:
         environment="production",
         secret_key="s" * 32,
         field_encryption_key=VALID_FIELD_KEY,
+        payment_provider="http_gateway",
+        payment_gateway_base_url="https://gateway.example.com",
+        payment_gateway_api_key="gw-key",
     )
     assert settings.secret_key == "s" * 32
     assert settings.field_encryption_key == VALID_FIELD_KEY
+
+
+def test_production_rejects_local_simulator_and_insecure_gateway() -> None:
+    with pytest.raises(ValidationError, match="local_simulator"):
+        Settings(
+            environment="production",
+            secret_key="s" * 32,
+            field_encryption_key=VALID_FIELD_KEY,
+            payment_provider="local_simulator",
+        )
+    with pytest.raises(ValidationError, match="https"):
+        Settings(
+            environment="production",
+            secret_key="s" * 32,
+            field_encryption_key=VALID_FIELD_KEY,
+            payment_provider="http_gateway",
+            payment_gateway_base_url="http://gateway.example.com",
+            payment_gateway_api_key="gw-key",
+        )
+    with pytest.raises(ValidationError, match="API_KEY"):
+        Settings(
+            environment="production",
+            secret_key="s" * 32,
+            field_encryption_key=VALID_FIELD_KEY,
+            payment_provider="http_gateway",
+            payment_gateway_base_url="https://gateway.example.com",
+            payment_gateway_api_key="",
+        )
 
 
 @pytest.mark.parametrize("field_key", (None, "", "z" * 64, "a" * 62))
@@ -43,11 +74,12 @@ def test_production_rejects_missing_or_malformed_field_encryption_key(
 
 def test_local_payment_simulator_fails_closed_in_production(monkeypatch) -> None:
     settings = Settings(
-        environment="production",
+        environment="development",
         secret_key="s" * 32,
         field_encryption_key=VALID_FIELD_KEY,
         payment_provider="local_simulator",
     )
+    object.__setattr__(settings, "environment", "production")
     monkeypatch.setattr(payments, "get_settings", lambda: settings)
 
     with pytest.raises(ApiError, match="disabled in production") as error:
