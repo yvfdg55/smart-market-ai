@@ -87,7 +87,8 @@ jobs:
         env:
           SMA_ENVIRONMENT: production
           SMA_SECRET_KEY: ci-only-secret-key-that-is-long-enough-123456
-          SMA_FIELD_ENCRYPTION_KEY: "4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f"
+          # Throwaway CI-only test key (64 hex chars); NOT a production secret.
+          SMA_FIELD_ENCRYPTION_KEY: "4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f"
           SMA_DATABASE_URL: postgresql+asyncpg://smart_market_migrator:migrator-ci@127.0.0.1:5432/smart_market_test
           SMA_MIGRATION_DATABASE_URL: postgresql+asyncpg://smart_market_migrator:migrator-ci@127.0.0.1:5432/smart_market_test
           SMA_PAYMENT_PROVIDER: http_gateway
