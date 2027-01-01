@@ -434,5 +434,8 @@
   "admin.modelKind.forecast": "Demand forecast",
   "admin.modelKind.pricing": "Pricing",
   "admin.modelKind.fraud": "Fraud detection",
-  "admin.modelKind.agents": "Agents"
+  "admin.modelKind.agents": "Agents",
+  "orders.cancel": "Cancel order",
+  "orders.returnQuantity": "Quantity to return",
+  "status.refund_failed": "Refund failed — retry"
 }

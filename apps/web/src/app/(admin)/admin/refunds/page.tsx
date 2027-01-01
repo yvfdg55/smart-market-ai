@@ -1,5 +1,5 @@
 import { Badge, Card, EmptyState, PageTitle, Table } from "@/components/common/ui";
-import { formatDate } from "@/lib/format";
+import { formatDate, formatMoney } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { getLocale } from "@/lib/server-locale";
 import { authedFetch, requireCapability } from "@/lib/session";
@@ -21,6 +21,8 @@ export default async function AdminRefundsPage() {
             head={[
               t(locale, "common.date"),
               t(locale, "admin.refundReason"),
+              t(locale, "common.quantity"),
+              t(locale, "common.total"),
               t(locale, "common.status"),
               t(locale, "common.actions"),
             ]}
@@ -29,6 +31,10 @@ export default async function AdminRefundsPage() {
               <tr key={refund.id} className="border-b border-line">
                 <td className="px-2 py-2 whitespace-nowrap">{formatDate(refund.created_at, locale)}</td>
                 <td className="px-2 py-2">{refund.reason}</td>
+                <td className="px-2 py-2">{refund.quantity}</td>
+                <td className="px-2 py-2 whitespace-nowrap">
+                  {formatMoney(refund.refund_amount_cents, refund.currency, locale)}
+                </td>
                 <td className="px-2 py-2">
                   <Badge tone="brand">{t(locale, `status.${refund.status}`)}</Badge>
                 </td>

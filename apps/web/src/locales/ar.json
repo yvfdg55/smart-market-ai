@@ -434,5 +434,8 @@
   "admin.modelKind.forecast": "تنبؤ بالطلب",
   "admin.modelKind.pricing": "تسعير",
   "admin.modelKind.fraud": "كشف احتيال",
-  "admin.modelKind.agents": "وكلاء"
+  "admin.modelKind.agents": "وكلاء",
+  "orders.cancel": "إلغاء الطلب",
+  "orders.returnQuantity": "الكمية المراد إرجاعها",
+  "status.refund_failed": "فشل الاسترداد — أعد المحاولة"
 }

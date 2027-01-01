@@ -85,16 +85,37 @@ export default async function SellerOrdersPage({ searchParams }: { searchParams:
         {returns.length === 0 ? (
           <EmptyState>{t(locale, "seller.none")}</EmptyState>
         ) : (
-          <Table head={[t(locale, "common.date"), t(locale, "orders.returnReason"), t(locale, "common.status"), t(locale, "common.actions")]}>
+          <Table
+            head={[
+              t(locale, "common.date"),
+              t(locale, "orders.returnReason"),
+              t(locale, "common.quantity"),
+              t(locale, "common.total"),
+              t(locale, "common.status"),
+              t(locale, "common.actions"),
+            ]}
+          >
             {returns.map((item) => (
               <tr key={item.id} className="border-b border-line">
                 <td className="px-2 py-2">{formatDate(item.created_at, locale)}</td>
                 <td className="px-2 py-2">{item.reason}</td>
+                <td className="px-2 py-2">{item.quantity}</td>
+                <td className="px-2 py-2 whitespace-nowrap">
+                  {formatMoney(item.refund_amount_cents, "EGP", locale)}
+                </td>
                 <td className="px-2 py-2">
                   <Badge tone="brand">{t(locale, `status.${item.status}`)}</Badge>
                 </td>
                 <td className="px-2 py-2">
-                  {item.status === "requested" ? (
+                  {item.status === "refund_failed" ? (
+                    <form action={decideReturnAction}>
+                      <input type="hidden" name="return_id" value={item.id} />
+                      <input type="hidden" name="decision" value="approve" />
+                      <Button type="submit" variant="ghost">
+                        {t(locale, "status.refund_failed")}
+                      </Button>
+                    </form>
+                  ) : item.status === "requested" ? (
                     <div className="flex gap-2">
                       <form action={decideReturnAction}>
                         <input type="hidden" name="return_id" value={item.id} />

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { confirmDeliveryAction, payOrderAction, requestReturnAction } from "@/app/order-actions";
+import { cancelOrderAction, confirmDeliveryAction, payOrderAction, requestReturnAction } from "@/app/order-actions";
 import { Badge, Button, Card, ErrorBanner, PageTitle } from "@/components/common/ui";
 import { ApiError } from "@/lib/api";
 import { formatDate, formatMoney } from "@/lib/format";
@@ -66,10 +66,19 @@ export default async function OrderDetailPage({
           {order.ship_name} — {order.ship_phone} — {order.ship_address}, {order.ship_city}
         </p>
         {order.status === "pending_payment" ? (
-          <form action={payOrderAction} className="mt-3">
-            <input type="hidden" name="order_id" value={order.id} />
-            <Button type="submit">{t(locale, "orders.pay")}</Button>
-          </form>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <form action={payOrderAction} className="flex items-center gap-2">
+              <input type="hidden" name="order_id" value={order.id} />
+              <input type="hidden" name="idempotency_key" value={crypto.randomUUID()} />
+              <Button type="submit">{t(locale, "orders.pay")}</Button>
+            </form>
+            <form action={cancelOrderAction}>
+              <input type="hidden" name="order_id" value={order.id} />
+              <Button type="submit" variant="ghost">
+                {t(locale, "orders.cancel")}
+              </Button>
+            </form>
+          </div>
         ) : null}
       </Card>
 
@@ -112,6 +121,20 @@ export default async function OrderDetailPage({
                         required
                         minLength={3}
                         className="rounded-lg border border-line bg-canvas px-2 py-1 text-sm"
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <label htmlFor={`quantity-${item.id}`} className="text-xs">
+                        {t(locale, "orders.returnQuantity")}
+                      </label>
+                      <input
+                        id={`quantity-${item.id}`}
+                        name="quantity"
+                        type="number"
+                        min={1}
+                        max={item.quantity}
+                        defaultValue={item.quantity}
+                        className="w-20 rounded-lg border border-line bg-canvas px-2 py-1 text-sm"
                       />
                     </div>
                     <Button type="submit" variant="ghost">

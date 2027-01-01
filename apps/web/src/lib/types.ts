@@ -139,6 +139,7 @@ export interface Order {
   ship_country: string;
   placed_at: string;
   paid_at: string | null;
+  payment_expires_at?: string | null;
   suborders: Suborder[];
 }
 
@@ -203,8 +204,11 @@ export interface ReturnItem {
   order_id: string;
   store_id: string;
   reason: string;
+  quantity: number;
+  refund_amount_cents: number;
   status: string;
   created_at: string;
+  decided_at: string | null;
 }
 
 export interface Ticket {
@@ -310,6 +314,9 @@ export interface AdminRefund {
   store_id: string;
   customer_id: string;
   reason: string;
+  quantity: number;
+  refund_amount_cents: number;
+  currency: string;
   status: string;
   created_at: string;
   decided_at: string | null;
