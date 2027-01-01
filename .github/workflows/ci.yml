@@ -81,6 +81,10 @@ jobs:
           GRANT USAGE ON SCHEMA public TO smart_market_app;
           GRANT CREATE, USAGE ON SCHEMA public TO smart_market_migrator;
           GRANT CONNECT ON DATABASE smart_market_test TO smart_market_app;
+          -- pgvector is a trusted extension but CREATE EXTENSION still
+          -- requires superuser; the migrator stays non-superuser, so the
+          -- CI superuser pre-creates it before migrations run.
+          CREATE EXTENSION IF NOT EXISTS vector;
           SQL
       - name: Run migrations as migrator
         working-directory: services/api
@@ -108,6 +112,11 @@ jobs:
           SMA_TEST_POSTGRES_URL: postgresql+asyncpg://smart_market_app:app-ci@127.0.0.1:5432/smart_market_test
           SMA_TEST_POSTGRES_MIGRATOR_URL: postgresql+asyncpg://smart_market_migrator:migrator-ci@127.0.0.1:5432/smart_market_test
         run: python -m pytest security-tests/test_rls_postgres.py -q
+      - name: Run PostgreSQL concurrency tests
+        env:
+          SMA_TEST_POSTGRES_URL: postgresql+asyncpg://smart_market_app:app-ci@127.0.0.1:5432/smart_market_test
+          SMA_TEST_POSTGRES_MIGRATOR_URL: postgresql+asyncpg://smart_market_migrator:migrator-ci@127.0.0.1:5432/smart_market_test
+        run: python -m pytest security-tests/test_postgres_concurrency.py -q
 
   web:
     name: Web (typecheck + vitest + build)
